@@ -171,16 +171,15 @@ export const mergeObjects = <T extends object, U extends object>(
     if (key in record2) {
       const val2 = record2[key];
 
-      if (isArray(val1) || isArray(val2)) {
+      if (isPlainObject(val1) || isPlainObject(val2)) {
+        // A slot object on either side: the other side (a string, an array, or
+        // nothing) is a class value of the base slot.
+        result[key] = mergeObjects(
+          isPlainObject(val1) ? val1 : val1 == null ? {} : {base: val1},
+          isPlainObject(val2) ? val2 : val2 == null ? {} : {base: val2},
+        );
+      } else if (isArray(val1) || isArray(val2)) {
         result[key] = flatMergeArrays(val2, val1);
-      } else if (isPlainObject(val1) && isPlainObject(val2)) {
-        result[key] = mergeObjects(val1, val2);
-      } else if (isPlainObject(val1) && typeof val2 === "string") {
-        // Child is a slot object, parent is a string: fold the parent into base.
-        result[key] = mergeObjects(val1, {base: val2});
-      } else if (typeof val1 === "string" && isPlainObject(val2)) {
-        // Child is a string, parent is a slot object: fold the child into base.
-        result[key] = mergeObjects({base: val1}, val2);
       } else {
         result[key] = val2 + " " + val1;
       }

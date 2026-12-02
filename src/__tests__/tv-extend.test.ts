@@ -1866,3 +1866,277 @@ describe("tv.extend (slots)", () => {
     ]);
   });
 });
+
+describe("tv.extend (slot map)", () => {
+  const focusRing = tv({
+    base: "outline-offset-2",
+    variants: {
+      isFocusVisible: {
+        true: "outline-2 outline-blue-600",
+        false: "outline-0",
+      },
+    },
+    defaultVariants: {
+      isFocusVisible: false,
+    },
+  });
+
+  test("applies the parent base to the named slot only", () => {
+    const toggle = tv({
+      extend: {track: focusRing},
+      slots: {base: "flex", track: "h-4 w-7", handle: "size-3"},
+    });
+
+    const {base, track, handle} = toggle();
+
+    expect(base()).toBe("flex");
+    expect(track()).toHaveClass(["outline-offset-2", "outline-0", "h-4", "w-7"]);
+    expect(handle()).toBe("size-3");
+  });
+
+  test("turns the parent variants into child variants on that slot", () => {
+    const toggle = tv({
+      extend: {track: focusRing},
+      slots: {base: "flex", track: "h-4", handle: "size-3"},
+    });
+
+    const {base, track, handle} = toggle({isFocusVisible: true});
+
+    expect(base()).toBe("flex");
+    expect(track()).toHaveClass(["outline-offset-2", "outline-2", "outline-blue-600", "h-4"]);
+    expect(handle()).toBe("size-3");
+    expect(toggle().track({isFocusVisible: true})).toHaveClass([
+      "outline-offset-2",
+      "outline-2",
+      "outline-blue-600",
+      "h-4",
+    ]);
+  });
+
+  test("lets child defaultVariants win over the parent's", () => {
+    const toggle = tv({
+      extend: {track: focusRing},
+      slots: {track: "h-4"},
+      defaultVariants: {isFocusVisible: true},
+    });
+
+    expect(toggle().track()).toHaveClass([
+      "outline-offset-2",
+      "outline-2",
+      "outline-blue-600",
+      "h-4",
+    ]);
+  });
+
+  test("merges a child axis of the same name, each on its own slots", () => {
+    const toggle = tv({
+      extend: {track: focusRing},
+      slots: {track: "h-4", handle: "size-3"},
+      variants: {
+        isFocusVisible: {
+          true: {handle: "scale-110"},
+        },
+      },
+    });
+
+    const {track, handle} = toggle({isFocusVisible: true});
+
+    expect(track()).toHaveClass(["outline-offset-2", "outline-2", "outline-blue-600", "h-4"]);
+    expect(handle()).toHaveClass(["size-3", "scale-110"]);
+  });
+
+  test("puts child slot classes after the parent's so they win conflicts", () => {
+    const toggle = tv({
+      extend: {track: focusRing},
+      slots: {track: "outline-offset-4"},
+    });
+
+    expect(toggle().track()).toBe("outline-offset-4 outline-0");
+  });
+
+  test("moves parent compoundVariants onto the slot", () => {
+    const control = tv({
+      base: "border",
+      variants: {
+        size: {sm: "h-8", lg: "h-12"},
+        invalid: {true: "border-red-500"},
+      },
+      compoundVariants: [{size: "lg", invalid: true, class: "border-2"}],
+    });
+
+    const field = tv({
+      extend: {input: control},
+      slots: {base: "grid", input: "w-full"},
+    });
+
+    const {base, input} = field({size: "lg", invalid: true});
+
+    expect(base()).toBe("grid");
+    expect(input()).toHaveClass(["border-2", "h-12", "border-red-500", "w-full"]);
+  });
+
+  test("maps several slots in one entry; a shared axis drives all of them", () => {
+    const sized = tv({
+      variants: {size: {sm: "text-sm", lg: "text-lg"}},
+    });
+
+    const pair = tv({
+      extend: {label: sized, hint: sized},
+      slots: {label: "font-bold", hint: "opacity-70"},
+    });
+
+    const {label, hint} = pair({size: "lg"});
+
+    expect(label()).toHaveClass(["text-lg", "font-bold"]);
+    expect(hint()).toHaveClass(["text-lg", "opacity-70"]);
+  });
+
+  test("mixes with recipe parents in an extend list", () => {
+    const menuBase = tv({
+      slots: {base: "menu", item: "menu-item"},
+      variants: {dense: {true: {item: "py-1"}}},
+    });
+
+    const menu = tv({
+      extend: [menuBase, {item: focusRing}],
+      slots: {item: "px-2"},
+    });
+
+    const {base, item} = menu({dense: true, isFocusVisible: true});
+
+    expect(base()).toBe("menu");
+    expect(item()).toHaveClass([
+      "menu-item",
+      "outline-offset-2",
+      "py-1",
+      "outline-2",
+      "outline-blue-600",
+      "px-2",
+    ]);
+  });
+
+  test("gives slots to a child that declares none", () => {
+    const toggle = tv({
+      extend: {track: focusRing},
+      base: "flex",
+    });
+
+    const {base, track} = toggle({isFocusVisible: true});
+
+    expect(base()).toBe("flex");
+    expect(track()).toHaveClass(["outline-offset-2", "outline-2", "outline-blue-600"]);
+  });
+
+  test("keeps the slot map as `extend` and leaves the parent untouched", () => {
+    const slotMap = {track: focusRing};
+    const toggle = tv({extend: slotMap, slots: {track: "h-4"}});
+
+    expect(toggle.extend).toBe(slotMap);
+    expect(focusRing({isFocusVisible: true})).toBe("outline-offset-2 outline-2 outline-blue-600");
+    expect(focusRing.slots).toEqual({});
+  });
+
+  test("lets child compoundSlots target the mapped slot", () => {
+    const toggle = tv({
+      extend: {track: focusRing},
+      slots: {track: "h-4", handle: "size-3"},
+      compoundSlots: [{slots: ["track", "handle"], isFocusVisible: true, class: "z-10"}],
+    });
+
+    const {track, handle} = toggle({isFocusVisible: true});
+
+    expect(track()).toHaveClass([
+      "outline-offset-2",
+      "outline-2",
+      "outline-blue-600",
+      "h-4",
+      "z-10",
+    ]);
+    expect(handle()).toHaveClass(["size-3", "z-10"]);
+  });
+
+  test("keeps the parent class when the child option on that axis is an array or null", () => {
+    const withArray = tv({
+      extend: {track: focusRing},
+      slots: {base: "flex", track: "h-4"},
+      variants: {isFocusVisible: {true: ["gap-2", "p-1"]}},
+    });
+    const withNull = tv({
+      extend: {track: focusRing},
+      slots: {base: "flex", track: "h-4"},
+      variants: {isFocusVisible: {true: null as never}},
+    });
+
+    expect(withArray({isFocusVisible: true}).base()).toBe("flex gap-2 p-1");
+    expect(withArray({isFocusVisible: true}).track()).toHaveClass([
+      "outline-offset-2",
+      "h-4",
+      "outline-2",
+      "outline-blue-600",
+    ]);
+    expect(withNull({isFocusVisible: true}).base()).toBe("flex");
+    expect(withNull({isFocusVisible: true}).track()).toHaveClass([
+      "outline-offset-2",
+      "h-4",
+      "outline-2",
+      "outline-blue-600",
+    ]);
+  });
+
+  test("keeps `base` first in the slot order, like a slotted parent", () => {
+    const toggle = tv({extend: {track: focusRing}, slots: {handle: "size-3"}});
+
+    expect(Object.keys(toggle())).toEqual(["base", "track", "handle"]);
+  });
+
+  test("skips empty entries, like an extend list does", () => {
+    const toggle = tv({
+      extend: {track: undefined as never, handle: focusRing},
+      slots: {track: "h-4", handle: "size-3"},
+    });
+
+    const {track, handle} = toggle();
+
+    expect(track()).toBe("h-4");
+    expect(handle()).toHaveClass(["outline-offset-2", "outline-0", "size-3"]);
+  });
+
+  test("rejects a recipe with slots, which has no single slot to land on", () => {
+    const menuBase = tv({slots: {base: "menu", item: "menu-item"}});
+
+    expect(() => tv({extend: {item: menuBase as never}})).toThrow(
+      '"extend.item" must be a recipe without slots',
+    );
+  });
+
+  test("does not read a nested list as a slot map", () => {
+    expect(tv({extend: [[focusRing]] as never, base: "child"})()).toBe("child");
+  });
+
+  test("still treats a recipe-shaped object as a parent, not as a slot map", () => {
+    const recipe = {base: "recipe", variants: {on: {true: "recipe-on"}}};
+
+    expect(tv({extend: recipe as never, base: "child"})({on: true} as never)).toBe(
+      "recipe child recipe-on",
+    );
+    expect(
+      tv({extend: [recipe, focusRing] as never, base: "child"})({on: true} as never),
+    ).toHaveClass(["recipe", "outline-offset-2", "child", "recipe-on", "outline-0"]);
+  });
+
+  test("behaves the same in the lite entry", () => {
+    const ring = tvLite({
+      base: "outline-offset-2",
+      variants: {isFocusVisible: {true: "outline-2"}},
+    });
+    const toggle = tvLite({
+      extend: {track: ring},
+      slots: {base: "flex", track: "h-4"},
+    });
+
+    const {base, track} = toggle({isFocusVisible: true});
+
+    expect(base()).toBe("flex");
+    expect(track()).toBe("outline-offset-2 h-4 outline-2");
+  });
+});

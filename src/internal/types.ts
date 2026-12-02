@@ -56,8 +56,8 @@ export type RuntimeResult = string | Record<string, (slotProps?: AnyRecord) => s
 export type RuntimeComponent = {
   (props?: AnyRecord): RuntimeResult;
   variantKeys: string[] | undefined;
-  // Original `extend` input (single parent, array, or null).
-  extend: RuntimeComponent | RuntimeComponent[] | null;
+  // Original `extend` input (single parent, slot map, array of either, or null).
+  extend: RuntimeExtend;
   base: any;
   slots: AnyRecord;
   variants: AnyRecord;
@@ -66,13 +66,20 @@ export type RuntimeComponent = {
   compoundVariants: any[];
 };
 
-export type RuntimeExtend = RuntimeComponent | RuntimeComponent[] | null;
+// `{track: focusRing}`: a recipe without slots applied to one slot of the child.
+export type RuntimeSlotExtend = Record<string, RuntimeComponent>;
+
+export type RuntimeExtend =
+  | RuntimeComponent
+  | RuntimeSlotExtend
+  | Array<RuntimeComponent | RuntimeSlotExtend>
+  | null;
 
 export type RuntimeTV = (options: AnyRecord, configProp?: TVConfig) => RuntimeComponent;
 
 export type ResolvedOptions = {
   config: TVConfig;
-  // Original `extend` input (single parent, array, or null).
+  // Original `extend` input (single parent, slot map, array of either, or null).
   extend: RuntimeExtend;
   base: any;
   variants: AnyRecord;

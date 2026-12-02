@@ -363,21 +363,58 @@ type ParentSlots<P> = [P] extends [undefined]
     ? PS
     : undefined;
 
-// Parent `slots` from any `extend` input (single recipe or parent list)
-// without reverse-inferring `ES` into a wide `TVSlots`.
+type UnionToIntersection<U> = (U extends unknown ? (value: U) => void : never) extends (
+  value: infer I,
+) => void
+  ? I
+  : never;
+
+// Variants a slot map brings: every recipe's axes, merged like the runtime fold
+// (axes union, and an axis shared by two recipes unions its options).
+type SlotExtendVariants<M extends TVSlotExtend> =
+  UnionToIntersection<ParentVariants<M[keyof M]>> extends infer Merged
+    ? [keyof Merged] extends [never]
+      ? undefined
+      : Simplify<{[K in keyof Merged]: Simplify<Merged[K]>}>
+    : never;
+
+// Slots a slot map brings: one per key. Its recipes have none of their own.
+type SlotExtendSlots<M extends TVSlotExtend> = [keyof M] extends [never]
+  ? undefined
+  : {[K in keyof M & string]: ClassValue};
+
+// Variants / slots of one `extend` entry: a recipe or a slot map.
+type ItemVariants<P> = [P] extends [undefined]
+  ? undefined
+  : P extends TVReturnTypeLike<any, any>
+    ? ParentVariants<P>
+    : P extends TVSlotExtend
+      ? SlotExtendVariants<P>
+      : undefined;
+
+type ItemSlots<P> = [P] extends [undefined]
+  ? undefined
+  : P extends TVReturnTypeLike<any, any>
+    ? ParentSlots<P>
+    : P extends TVSlotExtend
+      ? SlotExtendSlots<P>
+      : undefined;
+
+// Parent `slots` from any `extend` input (recipe, slot map, or a list of
+// either) without reverse-inferring `ES` into a wide `TVSlots`.
 type SlotsOfExtend<E> = [E] extends [undefined]
   ? undefined
-  : E extends readonly TVReturnTypeLike<any, any>[]
+  : E extends readonly TVExtendItem[]
     ? MergedSlotsFromParents<E>
-    : ParentSlots<E>;
+    : ItemSlots<E>;
 
-// Parent `variants` from any `extend` input (single recipe or parent list).
-// Multi-parent lists fold left-to-right like the runtime.
+// Parent `variants` from any `extend` input (recipe, slot map, or a list of
+// either). Lists fold left-to-right like the runtime.
 type VariantsOfExtend<E> = [E] extends [undefined]
   ? undefined
-  : E extends readonly TVReturnTypeLike<any, any>[]
+  : E extends readonly TVExtendItem[]
     ? MergedVariantsFromParents<E>
-    : ParentVariants<E>;
+    : ItemVariants<E>;
 
 type TVCompoundSlotVariantKeys<V extends TVVariantsShape, EV extends TVVariantsShape> = Exclude<
   keyof TVResolvedVariants<V, EV> & string,
@@ -458,27 +495,26 @@ export type TVExtendInput<E extends TVReturnTypeLike<any, any> = TVReturnTypeLik
 // Fold a parent list left-to-right with {@link MergeVariantMaps}. Mirrors
 // {@link MergedSlotsFromParents}; both read one parent via the shared
 // {@link ParentVariants} / {@link ParentSlots} extractors.
-type MergedVariantsFromParents<T extends readonly TVReturnTypeLike<any, any>[]> =
-  T extends readonly [infer Head, ...infer Rest extends readonly TVReturnTypeLike<any, any>[]]
-    ? Rest extends readonly []
-      ? ParentVariants<Head>
-      : MergeVariantMaps<ParentVariants<Head>, MergedVariantsFromParents<Rest>>
-    : undefined;
-
-// Fold a parent list left-to-right with {@link TVMergedSlots}.
-type MergedSlotsFromParents<T extends readonly TVReturnTypeLike<any, any>[]> = T extends readonly [
+type MergedVariantsFromParents<T extends readonly TVExtendItem[]> = T extends readonly [
   infer Head,
-  ...infer Rest extends readonly TVReturnTypeLike<any, any>[],
+  ...infer Rest extends readonly TVExtendItem[],
 ]
   ? Rest extends readonly []
-    ? ParentSlots<Head>
-    : TVMergedSlots<ParentSlots<Head>, MergedSlotsFromParents<Rest>>
+    ? ItemVariants<Head>
+    : MergeVariantMaps<ItemVariants<Head>, MergedVariantsFromParents<Rest>>
   : undefined;
 
-export type TVExtend =
-  | TVReturnTypeLike<any, any>
-  | readonly TVReturnTypeLike<any, any>[]
-  | undefined;
+// Fold a parent list left-to-right with {@link TVMergedSlots}.
+type MergedSlotsFromParents<T extends readonly TVExtendItem[]> = T extends readonly [
+  infer Head,
+  ...infer Rest extends readonly TVExtendItem[],
+]
+  ? Rest extends readonly []
+    ? ItemSlots<Head>
+    : TVMergedSlots<ItemSlots<Head>, MergedSlotsFromParents<Rest>>
+  : undefined;
+
+export type TVExtend = TVExtendItem | readonly TVExtendItem[] | undefined;
 
 export interface TVReturnProps<
   V extends TVVariantsShape,
@@ -528,8 +564,21 @@ export interface TVReturnType<
       >
     : string;
 }
+/**
+ * Recipes without slots, each applied to the slot it is keyed by: its base and
+ * classes land on that slot, its variants become the child's.
+ * @example tv({ extend: { track: focusRing }, slots: { track: "h-4 w-7" } })
+ */
+export type TVSlotExtend = {readonly [slot: string]: TVReturnTypeLike<any, undefined>};
+
+/** One `extend` entry: a recipe, or a slot map of recipes without slots. */
+export type TVExtendItem = TVReturnTypeLike<any, any> | TVSlotExtend;
+
 /** Non-empty parent list for multi-extend. */
-export type TVExtendList = readonly [TVReturnTypeLike<any, any>, ...TVReturnTypeLike<any, any>[]];
+export type TVExtendList = readonly [TVExtendItem, ...TVExtendItem[]];
+
+// What `extend` accepts: a recipe, a slot map, or a non-empty list of either.
+type TVExtendOption = TVExtendItem | TVExtendList | undefined;
 
 type TVOptionsFields<
   V extends TVVariantsShape,
@@ -576,7 +625,7 @@ type TVCompoundSlotsOption<
   V extends TVVariantsShape,
   B extends ClassValue,
   S extends TVSlots,
-  E extends TVReturnTypeLike<any, any> | TVExtendList | undefined,
+  E extends TVExtendOption,
   EV extends TVVariantsShape,
 > = ReadonlyArray<
   TVCompoundSlot<
@@ -600,16 +649,18 @@ type TVOptions<
   CV extends readonly object[],
   B extends ClassValue,
   S extends TVSlots,
-  E extends TVReturnTypeLike<any, any> | TVExtendList | undefined,
+  E extends TVExtendOption,
   EV extends TVVariantsShape = VariantsOfExtend<E>,
   ES extends TVSlots = SlotsOfExtend<E>,
   CS extends TVCompoundSlotsOption<V, B, S, E, EV> = TVCompoundSlotsOption<V, B, S, E, EV>,
 > = TVOptionsFields<V, DV, CV, B, S, EV, ES> & {
   // Extend merges parent recipes into this definition; child options win.
-  // Accepts a single {@link TVReturnTypeLike} or a non-empty list, merged
-  // left-to-right (`[]` is rejected at the type level).
+  // Accepts a single {@link TVReturnTypeLike}, a {@link TVSlotExtend} slot map,
+  // or a non-empty list of either, merged left-to-right (`[]` is rejected at
+  // the type level).
   // @example tv({ extend: baseButton, base: "gap-2" })
   // @example tv({ extend: [focusable, animated], base: "inline-flex" })
+  // @example tv({ extend: { track: focusRing }, slots: { track: "h-4" } })
   // @see https://www.tailwind-variants.org/docs/composing-components
   extend?: E;
   // Classes applied to multiple slots at once.
@@ -646,7 +697,7 @@ type TVDefinedVariants<
   CS extends readonly object[],
   B extends ClassValue,
   S extends TVSlots,
-  E extends TVReturnTypeLike<any, any> | TVExtendList | undefined,
+  E extends TVExtendOption,
   EV extends TVVariantsShape = VariantsOfExtend<E>,
   ES extends TVSlots = SlotsOfExtend<E>,
 > = Simplify<
@@ -679,7 +730,7 @@ export interface TVDefineVariants {
     const CV extends readonly object[] = [],
     B extends ClassValue = undefined,
     S extends TVSlots = undefined,
-    E extends TVReturnTypeLike<any, any> | TVExtendList | undefined = undefined,
+    E extends TVExtendOption = undefined,
     EV extends TVVariantsShape = VariantsOfExtend<E>,
     ES extends TVSlots = SlotsOfExtend<E>,
     const CS extends TVCompoundSlotsOption<V, B, S, E, EV> = [],
@@ -710,7 +761,7 @@ export interface TV<Config extends TVConfig = TVConfig> {
     S extends TVSlots = undefined,
     // Defaults to `undefined` when `extend` is omitted. Do not default to
     // TVReturnTypeLike<V, S>: that duplicated variants in EV and cluttered hover tooltips.
-    E extends TVReturnTypeLike<any, any> | TVExtendList | undefined = undefined,
+    E extends TVExtendOption = undefined,
     EV extends TVVariantsShape = VariantsOfExtend<E>,
     ES extends TVSlots = SlotsOfExtend<E>,
   >(
@@ -727,7 +778,7 @@ export interface TVLite {
     CV extends readonly object[] = [],
     B extends ClassValue = undefined,
     S extends TVSlots = undefined,
-    E extends TVReturnTypeLike<any, any> | TVExtendList | undefined = undefined,
+    E extends TVExtendOption = undefined,
     EV extends TVVariantsShape = VariantsOfExtend<E>,
     ES extends TVSlots = SlotsOfExtend<E>,
   >(
@@ -757,7 +808,7 @@ type TVDefinedRecipe<
   V extends TVVariantsShape,
   S extends TVSlots,
   B extends ClassValue,
-  E extends TVReturnTypeLike<any, any> | TVExtendList | undefined,
+  E extends TVExtendOption,
 > = TVReturnType<V, S, B, VariantsOfExtend<E>, SlotsOfExtend<E>, E>;
 
 type TVRecipeOf<T> = T extends (...args: any) => any
@@ -766,7 +817,7 @@ type TVRecipeOf<T> = T extends (...args: any) => any
       TVDefinedField<T, "variants", TVVariantsShape, {}>,
       TVDefinedField<T, "slots", TVSlots, undefined>,
       TVDefinedField<T, "base", ClassValue, undefined>,
-      TVDefinedField<T, "extend", TVReturnTypeLike<any, any> | TVExtendList | undefined, undefined>
+      TVDefinedField<T, "extend", TVExtendOption, undefined>
     >;
 
 /**

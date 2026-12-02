@@ -141,11 +141,11 @@ describe("lite tv per-call twMerge", () => {
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
 // Budgets in bytes (min+gzip). Raise deliberately, never by accident.
-const DEFAULT_ENTRY_BUDGET = 18_000;
+const DEFAULT_ENTRY_BUDGET = 18_100;
 
 const MERGE_ENTRY_BUDGET = 13_000;
 
-const LITE_ENTRY_BUDGET = 6_000;
+const LITE_ENTRY_BUDGET = 6_200;
 
 const bundle = async (entry: string) => {
   const result = await build({
