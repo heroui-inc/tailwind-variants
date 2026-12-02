@@ -42,7 +42,7 @@ const emptyRecipe = (): RecipeFields => ({
   compoundSlots: [],
 });
 
-const recipeFromComponent = (component: RuntimeComponent): RecipeFields => ({
+const recipeFromComponent = (component: RuntimeComponent | RecipeFields): RecipeFields => ({
   base: component.base,
   variants: component.variants ?? {},
   defaultVariants: component.defaultVariants ?? {},
@@ -105,7 +105,7 @@ const mergeRecipe = (acc: RecipeFields, next: RecipeFields): RecipeFields => {
 };
 
 // Fold 2+ parents left-to-right. Single-parent callers skip this and use the parent as-is.
-const foldParents = (parents: RuntimeComponent[]): RecipeFields => {
+const foldParents = (parents: Array<RuntimeComponent | RecipeFields>): RecipeFields => {
   let acc = emptyRecipe();
 
   for (let i = 0; i < parents.length; i++) {
@@ -113,6 +113,65 @@ const foldParents = (parents: RuntimeComponent[]): RecipeFields => {
   }
 
   return acc;
+};
+
+// `extend: {track: focusRing}`: the parent (a recipe without slots) moves onto
+// the `track` slot. Its base and every option or compound class land there,
+// while its variant axes and defaults become the child's.
+const recipeOnSlot = (slot: string, parent: RuntimeComponent): RecipeFields => {
+  if (!isEmptyObject(parent.slots)) {
+    throw new TypeError(`"extend.${slot}" must be a recipe without slots`);
+  }
+
+  const onSlot = (value: unknown) => value && {[slot]: value};
+  const variants: AnyRecord = {};
+
+  for (const axis in parent.variants) {
+    variants[axis] = {};
+    for (const option in parent.variants[axis]) {
+      variants[axis][option] = onSlot(parent.variants[axis][option]);
+    }
+  }
+
+  return {
+    ...emptyRecipe(),
+    variants,
+    defaultVariants: parent.defaultVariants,
+    // `base` first keeps the slot order of an ordinary slotted parent.
+    slots: {base: undefined, [slot]: parent.base},
+    compoundVariants: (parent.compoundVariants || []).map((compound) => ({
+      ...compound,
+      class: onSlot(compound.class),
+      className: onSlot(compound.className),
+    })),
+  };
+};
+
+// A slot map holds recipes only; a recipe-shaped object (`base`, `variants`…) is a parent.
+const isSlotMap = (value: AnyRecord): boolean =>
+  !Array.isArray(value) &&
+  Object.values(value).every((parent) => !parent || typeof parent === "function");
+
+// Parents of an `extend` list in order: a recipe as it is, a slot map as one
+// slotted recipe per entry. Empty entries are skipped.
+const toParents = (input: any[]): Array<RuntimeComponent | RecipeFields> => {
+  const parents: Array<RuntimeComponent | RecipeFields> = [];
+
+  for (let i = 0; i < input.length; i++) {
+    const parent = input[i];
+
+    if (typeof parent === "function" || (parent && !isSlotMap(parent))) {
+      parents.push(parent);
+    } else if (parent) {
+      const slots = Object.keys(parent);
+
+      for (let j = 0; j < slots.length; j++) {
+        if (parent[slots[j]!]) parents.push(recipeOnSlot(slots[j]!, parent[slots[j]!]));
+      }
+    }
+  }
+
+  return parents;
 };
 
 // Class value → single whitespace-normalized string. Falsy values (and NaN) become "".
@@ -308,17 +367,17 @@ export const resolveOptions = (options: AnyRecord, configProp?: TVConfig): Resol
   const hasSlots = rawSlots !== undefined;
   const slotProps = hasSlots ? rawSlots : {};
   const originalExtend = extendInput as RuntimeExtend;
-  // Single parent: use the component directly (same path as pre-multi-extend, no fold).
-  // Multiple parents: fold left-to-right into one synthetic recipe for the child-merge path.
+  // Single recipe: use it directly (no allocation). A list or a slot map
+  // (`{track: focusRing}`) expands into parents; one is used directly, 2+ fold
+  // left-to-right into one synthetic recipe for the child-merge path.
   let extend: RuntimeComponent | RecipeFields | null = null;
 
-  if (Array.isArray(originalExtend)) {
-    const parents = originalExtend.filter(Boolean) as RuntimeComponent[];
-
-    if (parents.length === 1) extend = parents[0]!;
-    else if (parents.length > 1) extend = foldParents(parents);
-  } else if (originalExtend != null) {
+  if (typeof originalExtend === "function") {
     extend = originalExtend;
+  } else if (originalExtend) {
+    const parents = toParents(Array.isArray(originalExtend) ? originalExtend : [originalExtend]);
+
+    extend = parents.length > 1 ? foldParents(parents) : (parents[0] ?? null);
   }
 
   const config = {...defaultConfig, ...configProp};

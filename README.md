@@ -212,6 +212,36 @@ const iconButton = tv({ extend: button, base: "gap-2" });
 Variants, slots, defaults, and compounds are deep-merged. If two recipes share a variant key that
 should stay separate, call them individually and join with `cx` / `cn` instead.
 
+### Extending a single slot
+
+A recipe without slots can style one slot of a recipe with slots. Key it by that slot: its base,
+variant classes, and compound classes land on the slot, and its variants become the child's.
+
+```ts
+const focusRing = tv({
+  base: "outline-offset-2",
+  variants: {
+    isFocusVisible: { true: "outline-2 outline-blue-600", false: "outline-0" },
+  },
+});
+
+const toggle = tv({
+  extend: { track: focusRing },
+  slots: { base: "flex gap-2", track: "h-4 w-7 rounded-full", handle: "size-3" },
+  variants: {
+    isSelected: { true: { track: "bg-blue-600", handle: "translate-x-3" } },
+  },
+});
+
+const { track, handle } = toggle({ isFocusVisible: true });
+
+track(); // => "outline-offset-2 h-4 w-7 rounded-full outline-2 outline-blue-600"
+handle(); // => "size-3"
+```
+
+A slot map can name several slots and sit in an `extend` list next to other recipes:
+`extend: [menu, { item: focusRing }]`. A recipe with slots of its own cannot be keyed by a slot.
+
 ## Defining variants apart from `tv()`
 
 Keep options in their own file (a theme, a shared preset) with `defineVariants`. It checks them
