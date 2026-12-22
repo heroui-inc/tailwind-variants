@@ -59,14 +59,24 @@ The two `cx` rows measure a different API shape: `cx` normalizes whitespace, kee
 `0`, and accepts objects. The `cn` column is the published shadcn-ui/cn package. The `twJoin`
 and `twMerge` rows are like-for-like against it.
 
+Utility validation runs each shared input once, in the same order for every implementation
+that supports it. A repeated `cn` call can populate the argument cache and teach it which
+arguments to expect next. Unequal validation histories can therefore change the cost of
+repeated calls even after warmup.
+
 The npm registry must be reachable even when packages are already cached, so the cache cannot
 silently turn a stale release into the baseline.
 
-Results are printed as one comparison table. Throughput uses compact human-readable units such as
+Each suite prints a comparison table. Throughput uses compact human-readable units such as
 `2.5M`, while relative margin of error and current-to-reference deltas remain visible. The summary
 counts improvements and regressions against the released TV baseline. Terminal output uses green
 for improvements, red for regressions, yellow for noise, and distinct colors for each implementation;
 set `NO_COLOR=1` to disable ANSI colors.
+
+Report the release version and both throughputs side by side. The displayed delta is
+`(current ops/s / released ops/s - 1) × 100%`, so a positive number means higher throughput.
+If reporting time per operation separately, label its units and compute the change from the
+reciprocal rates. For example, 100 to 125 ops/s is +25% throughput and 10 to 8 ms/op is −20% time.
 
 ## Measurement rules
 
@@ -84,7 +94,9 @@ set `NO_COLOR=1` to disable ANSI colors.
 - "Invoke hot + new className" (`invocation/hot-fresh-classname`) passes a new `className`
   string with the same text on every call, the React render shape.
 - "Invoke SSR (unique className)" (`invocation/unique-classname`) passes a never-repeating
-  `className`, so every merge is a first sighting.
+  `className` on each of five calls per batch. Before timing, validation evaluates the
+  same override samples once per implementation and reuses the outputs for both comparisons.
+  Repeating a sample admits it to the override cache and changes the cost of later misses.
 - "Invoke compound-heavy" (`invocation/compounds-heavy`) runs a recipe with twelve compound
   variants.
 - "Invoke lite + injected twMerge" (`invocation/lite-inject`) runs the lite entry with this

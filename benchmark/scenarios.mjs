@@ -447,53 +447,29 @@ export const assertEquivalentOutputs = (adapters) => {
   assert(tv, "TV implementation is required.");
   assert(released, "Released TV implementation is required.");
   assert(cva, "CVA implementation is required.");
-  assert.deepEqual(outputsFor(tv), outputsFor(released), "TV and released TV outputs differ.");
-  assert.deepEqual(outputsFor(tv), outputsFor(cva), "TV and CVA outputs differ.");
-  assert.deepEqual(
-    outputsFor(tv, {twMerge: false}),
-    outputsFor(released, {twMerge: false}),
-    "TV and released TV no-merge outputs differ.",
-  );
-  assert.deepEqual(
-    outputsFor(tv, {twMerge: false}),
-    outputsFor(cva, {twMerge: false}),
-    "TV and CVA no-merge outputs differ.",
-  );
-  assert.deepEqual(
-    classNameOutputsFor(tv),
-    classNameOutputsFor(released),
-    "TV and released className outputs differ.",
-  );
-  assert.deepEqual(
-    classNameOutputsFor(tv),
-    classNameOutputsFor(cva),
-    "TV and CVA className outputs differ.",
-  );
-  assert.deepEqual(
-    compoundHeavyOutputsFor(tv),
-    compoundHeavyOutputsFor(released),
-    "TV and released compound-heavy outputs differ.",
-  );
-  assert.deepEqual(
-    compoundHeavyOutputsFor(tv),
-    compoundHeavyOutputsFor(cva),
-    "TV and CVA compound-heavy outputs differ.",
-  );
-  assert.deepEqual(
-    manyCompoundsOutputsFor(tv),
-    manyCompoundsOutputsFor(released),
-    "TV and released many-compound outputs differ.",
-  );
-  assert.deepEqual(
-    manyCompoundsOutputsFor(tv),
-    manyCompoundsOutputsFor(cva),
-    "TV and CVA many-compound outputs differ.",
-  );
-  if (tv.createLite) {
+  // The second sighting admits an override to the cache. Reuse the result
+  // across comparisons so validation warms every implementation equally.
+  const compare = (collect, label) => {
+    const current = collect(tv);
+
+    assert.deepEqual(current, collect(released), `TV and released ${label} outputs differ.`);
+    assert.deepEqual(current, collect(cva), `TV and CVA ${label} outputs differ.`);
+
+    return current;
+  };
+
+  const defaults = compare(outputsFor, "variant");
+
+  compare((adapter) => outputsFor(adapter, {twMerge: false}), "no-merge");
+  compare(classNameOutputsFor, "className");
+  compare(compoundHeavyOutputsFor, "compound-heavy");
+  compare(manyCompoundsOutputsFor, "many-compound");
+  for (const adapter of [tv, released]) {
+    if (!adapter.createLite) continue;
     assert.deepEqual(
-      buttonProps.map((props) => tv.invoke(tv.createLite(buttonConfig), props)),
-      outputsFor(tv),
-      "TV lite + injected twMerge outputs differ from the default entry.",
+      buttonProps.map((props) => adapter.invoke(adapter.createLite(buttonConfig), props)),
+      defaults,
+      `${adapter.id} lite + injected twMerge outputs differ from the default entry.`,
     );
   }
   assert.deepEqual(slotOutputsFor(tv), slotOutputsFor(released), "TV slots outputs differ.");

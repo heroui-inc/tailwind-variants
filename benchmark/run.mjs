@@ -21,6 +21,8 @@ import os from "node:os";
 import path from "node:path";
 
 const noiseThreshold = 5;
+const deltaNote =
+  "Deltas compare throughput (ops/s). Positive values mean more operations per second.";
 const compactNumber = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumFractionDigits: 2,
@@ -412,6 +414,7 @@ const runVariantsSuite = async (implementations, options) => {
       `${color(`${summary.regressed} regressed`, colors.red)} · ` +
       `${color(`${summary.noise} within noise`, colors.yellow)}\n`,
   );
+  console.log(deltaNote);
   console.log(renderBoxTable(rows, {styles: deltaStyles, boldHeaders: true, color}));
   console.log(
     `${color("tv current", colors.cyan)} · ` +
@@ -463,6 +466,7 @@ const runUtilitiesSuite = async (implementations, options) => {
       `${color(`${summary.regressed} regressed`, colors.red)} · ` +
       `${color(`${summary.noise} within noise`, colors.yellow)}\n`,
   );
+  console.log(deltaNote);
   console.log(renderBoxTable(rows, {styles: deltaStyles, boldHeaders: true, color}));
   console.log(
     `${color("tv current", colors.cyan)} · ` +

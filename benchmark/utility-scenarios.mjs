@@ -109,69 +109,34 @@ export const assertEquivalentUtilityOutputs = (adapters) => {
   assert(released, "Released TV utility implementation is required.");
   assert(cn, "shadcn-ui/cn implementation is required.");
 
-  assert.equal(
-    tv.joinMixed(classInputs),
-    released.joinMixed(classInputs),
-    "TV and released cx outputs differ.",
-  );
-  assert.equal(
-    tv.joinMixed(classInputs),
-    cn.joinMixed(classInputs),
-    "TV cx and cn clsx outputs differ.",
-  );
-  assert.equal(
-    tv.joinTokens(tokenInputs),
-    released.joinTokens(tokenInputs),
-    "TV and released token join outputs differ.",
-  );
-  assert.equal(
-    tv.joinTokens(tokenInputs),
-    cn.joinTokens(tokenInputs),
-    "TV cx and cn twJoin outputs differ.",
-  );
-  assert.equal(
-    tv.merge(mergeClassInputs),
-    released.merge(mergeClassInputs),
-    "TV and released cn outputs differ.",
-  );
-  assert.equal(
-    tv.joinDirect(tokenInputs),
-    cn.joinDirect(tokenInputs),
-    "TV twJoin and cn twJoin outputs differ.",
-  );
-  assert.equal(
-    tv.mergeDirect(mergeTokenInputs),
-    cn.mergeDirect(mergeTokenInputs),
-    "TV twMerge and cn twMerge outputs differ.",
-  );
-  assert.equal(
-    tv.merge(mergeClassInputs),
-    cn.merge(mergeClassInputs),
-    "TV cn and cn cn outputs differ.",
-  );
+  // Replaying a sample can admit it to cn's argument cache and teach it
+  // a successor. Give each implementation the same sequence before timing.
+  const compare = (method, ...args) => {
+    const current = tv[method](...args);
+
+    // Only the standalone twJoin/twMerge methods can be absent on older releases.
+    const optional = method === "joinDirect" || method === "mergeDirect";
+
+    if (!optional || released[method]) {
+      assert.equal(current, released[method](...args), `TV and released ${method} outputs differ.`);
+    }
+    assert.equal(current, cn[method](...args), `TV and cn ${method} outputs differ.`);
+  };
+
+  compare("joinMixed", classInputs);
+  compare("joinTokens", tokenInputs);
+  compare("merge", mergeClassInputs);
+  compare("joinDirect", tokenInputs);
+  compare("mergeDirect", mergeTokenInputs);
+
   const {base, extra, className} = cnStableInputs;
 
-  for (const args of [
-    [base, extra, className],
-    [base, false, className],
-    [base, extra, "w-[1px]"],
-  ]) {
-    assert.equal(
-      tv.mergeArgs(...args),
-      released.mergeArgs(...args),
-      "TV and released cn argument outputs differ.",
-    );
-    assert.equal(
-      tv.mergeArgs(...args),
-      cn.mergeArgs(...args),
-      "TV cn and cn cn argument outputs differ.",
-    );
-  }
+  compare("mergeArgs", base, extra, className);
+  compare("mergeArgs", base, false, className);
+  compare("mergeArgs", base, extra, "w-[1px]");
 
   for (const x of [0, 1, 511]) {
-    const args = [base, `translate-x-[${x}px]`];
-
-    assert.equal(tv.merge(args), cn.merge(args), "TV cn and cn cn interpolated outputs differ.");
+    compare("merge", [base, `translate-x-[${x}px]`]);
   }
 
   assert.equal(

@@ -5,7 +5,7 @@ import {fileURLToPath} from "node:url";
 export default defineConfig({
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "benchmark/**/*.test.mjs"],
     setupFiles: [fileURLToPath(new URL("./setup-tests.ts", import.meta.url))],
   },
 });
