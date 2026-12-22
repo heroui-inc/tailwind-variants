@@ -654,6 +654,40 @@ describe("compounds guard (snapshot and fallbacks)", () => {
       },
     ] as unknown as GuardInput;
 
+  test("refreshes the snapshot when a value changes representation", () => {
+    const values = ["a", null, undefined, ["a"], {title: "a"}, {title: ["a"]}];
+
+    for (const before of values) {
+      for (const after of values) {
+        const source = {class: before};
+        const compounds = compound(source);
+        const guard = createCompoundsGuard();
+
+        expect(guard(compounds, [])).toBe(COMPOUNDS_CHANGED);
+        source.class = after;
+        expect(guard(compounds, [])).toBe(
+          before === after ? COMPOUNDS_UNCHANGED : COMPOUNDS_CHANGED,
+        );
+        expect(guard(compounds, [])).toBe(COMPOUNDS_UNCHANGED);
+      }
+    }
+  });
+
+  test("does not inspect a revoked callable replacing an array on an inactive rule", () => {
+    const rule: AnyRecord = {active: false, class: ["hidden"]};
+    const button = tv({
+      variants: {active: {true: "visible"}},
+      compoundVariants: [rule],
+    });
+    const {proxy, revoke} = Proxy.revocable(() => {}, {});
+
+    button({active: true});
+    button({active: true});
+    revoke();
+    rule.class = proxy;
+    expect(button({active: true})).toBe("visible");
+  });
+
   test("reports unchanged until a snapshotted value changes in place", () => {
     const source: AnyRecord = {color: ["red", "blue"], size: "sm", class: "font-bold"};
     const compounds = compound(source);

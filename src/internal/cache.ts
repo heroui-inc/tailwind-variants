@@ -187,7 +187,10 @@ const recordValue = (snapshot: Snapshot, index: number, value: unknown): boolean
 };
 
 const matchArray = (items: unknown[], value: unknown): number => {
-  if (!Array.isArray(value) || value.length !== items.length) return MISMATCH;
+  // A callable is a primitive token here. Array.isArray can throw on a revoked proxy.
+  if (typeof value !== "object" || !Array.isArray(value) || value.length !== items.length) {
+    return MISMATCH;
+  }
   for (let i = 0; i < items.length; i++) {
     if (!Object.is(items[i], value[i])) return MISMATCH;
   }
