@@ -43,8 +43,28 @@ const probeLiteInject = (liteModule) => {
   }
 };
 
+// Older releases notice the edit but continue applying the rule to the original slot.
+const probeCompoundRetarget = (module) => {
+  try {
+    const component = module.tv({
+      slots: {a: "", b: ""},
+      compoundSlots: [{slots: ["a"], class: "probe"}],
+    });
+
+    component();
+    component();
+    component.compoundSlots[0].slots[0] = "b";
+    const moved = component();
+
+    return moved.a() === "" && moved.b() === "probe";
+  } catch {
+    return false;
+  }
+};
+
 // Probe every capability a TV module may or may not support.
 export const probeTvCapabilities = (module, liteModule) => ({
   arrayExtend: probeArrayExtend(module),
+  compoundRetarget: probeCompoundRetarget(module),
   liteInject: probeLiteInject(liteModule),
 });

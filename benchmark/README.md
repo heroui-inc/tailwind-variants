@@ -144,6 +144,10 @@ produce `flex px-2` before timing. Only the representation of the compound class
 from a string to a string array, a flat slot object or a nested object with an array.
 The nested case exercises the JSON fallback.
 
+`invocation/compound-retarget` measures one in-place target change, one component call
+and both slot calls. It checks that the class leaves the old slot and reaches the new one.
+Releases that keep applying the class to the original slot show `—` for this row.
+
 ## Multi-parent `extend`
 
 Multi-extend folds parents at **definition time** only. The per-call / invocation path is the

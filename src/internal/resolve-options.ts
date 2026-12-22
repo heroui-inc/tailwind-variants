@@ -269,10 +269,10 @@ const compileCompoundSlots = (compoundSlots: unknown): CompiledCompoundSlot[] =>
   return result;
 };
 
-const indexCompoundSlotsBySlot = (
+export const indexCompoundSlotsBySlot = (
   compiledCompoundSlots: CompiledCompoundSlot[],
 ): Record<string, CompiledCompoundSlot[]> => {
-  const index: Record<string, CompiledCompoundSlot[]> = {};
+  const index: Record<string, CompiledCompoundSlot[]> = Object.create(null);
 
   for (let i = 0; i < compiledCompoundSlots.length; i++) {
     const compoundSlot = compiledCompoundSlots[i];
@@ -283,8 +283,7 @@ const indexCompoundSlotsBySlot = (
     for (let j = 0; j < slots.length; j++) {
       const slotKey = slots[j];
 
-      if (!index[slotKey]) index[slotKey] = [];
-      index[slotKey].push(compoundSlot);
+      (index[slotKey] ??= []).push(compoundSlot);
     }
   }
 

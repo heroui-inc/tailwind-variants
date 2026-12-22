@@ -24,7 +24,9 @@ export const createDebugComponent = (
   return ((props?: AnyRecord): RuntimeResult => {
     const output = component(props);
 
-    if (shouldLog) logTrace(collectTrace(resolved, props, output));
+    const trace = shouldLog ? collectTrace(resolved, props, output) : undefined;
+
+    if (trace) logTrace(trace);
 
     if (typeof output === "string") return output;
 
@@ -32,15 +34,13 @@ export const createDebugComponent = (
 
     for (const slotKey in output) {
       const slot = output[slotKey];
+      const parentSlot = trace?.slots?.[slotKey];
 
       slots[slotKey] = (slotProps) => {
         const value = slot(slotProps);
 
-        // A slot call carrying its own props re-resolves every axis against
-        // them, so it gets its own report instead of being folded into the
-        // parent's.
-        if (slotProps != null && shouldLog) {
-          logSlotTrace(traceSlot(resolved, slotKey, props, slotProps, value), slotKey);
+        if (slotProps != null && parentSlot) {
+          logSlotTrace(traceSlot(resolved, slotKey, props, slotProps, value, parentSlot), slotKey);
         }
 
         return value;

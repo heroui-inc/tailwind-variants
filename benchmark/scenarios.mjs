@@ -373,6 +373,36 @@ export const scenarios = [
       return () => consume(component(activeProps).base());
     },
   })),
+  {
+    ...metadata("invocation/compound-retarget"),
+    createTask(adapter) {
+      const component = adapter.createSlots({
+        slots: {title: "heading", icon: "glyph"},
+        compoundSlots: [{slots: ["title"], class: "active"}],
+      });
+      const targets = component.compoundSlots[0].slots;
+      const move = () => {
+        targets[0] = targets[0] === "title" ? "icon" : "title";
+
+        return component();
+      };
+
+      component();
+      const icon = move();
+
+      assert.deepEqual([icon.title(), icon.icon()], ["heading", "glyph active"]);
+      const title = move();
+
+      assert.deepEqual([title.title(), title.icon()], ["heading active", "glyph"]);
+
+      return () => {
+        const slots = move();
+
+        consume(slots.title());
+        consume(slots.icon());
+      };
+    },
+  },
 ];
 
 const outputsFor = (adapter, options) => {
@@ -445,6 +475,7 @@ export const assertEquivalentOutputs = (adapters) => {
   const cva = adapters.find((adapter) => adapter.id === "cva");
 
   assert(tv, "TV implementation is required.");
+  assert(tv.capabilities.compoundRetarget, "Current TV must refresh compound slot targets.");
   assert(released, "Released TV implementation is required.");
   assert(cva, "CVA implementation is required.");
   // The second sighting admits an override to the cache. Reuse the result

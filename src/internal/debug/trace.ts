@@ -10,6 +10,7 @@ import type {AnyRecord, ResolvedOptions} from "../types.js";
 import {cx} from "../../utils.js";
 import {
   getCompleteProps,
+  hasVariantOverride,
   matchesConditions,
   pushCompoundClassForSlot,
   pushVariantClasses,
@@ -147,7 +148,21 @@ export const traceSlot = (
   props: AnyRecord | undefined,
   slotProps: AnyRecord | undefined,
   result: string,
+  parentSlot?: DebugTrace,
 ): DebugTrace => {
+  // Class-only calls merge onto the original core, even after a later parent
+  // call has moved a compound to another slot.
+  if (parentSlot && slotProps && !hasVariantOverride(slotProps)) {
+    return buildTrace(
+      getCompleteProps(parentSlot.props, undefined, slotProps),
+      parentSlot.base,
+      parentSlot.variants,
+      parentSlot.compounds,
+      overrideClasses(slotProps),
+      result,
+    );
+  }
+
   const {defaultVariants} = resolved;
   const completeProps = getCompleteProps(defaultVariants, props, slotProps);
   const variants: Record<string, string> = {};

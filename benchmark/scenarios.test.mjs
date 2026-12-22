@@ -14,6 +14,7 @@ test("benchmark parity checks expose both TV builds to the same overrides exactl
       id,
       kind: "tv",
       module: tv,
+      capabilities: {compoundRetarget: true},
     });
 
     return {...adapter, invoke: vi.fn(adapter.invoke)};

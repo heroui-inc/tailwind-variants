@@ -1113,6 +1113,83 @@ const entryFactories: [string, (options: AnyRecord) => any][] = [
 ];
 
 describe.each(entryFactories)("cold and warm compound matching agree (%s)", (_, factory) => {
+  test("retargets compound slots across cold, static and dynamic calls", () => {
+    const menu = factory({
+      slots: {title: "title", icon: "icon"},
+      variants: {size: {sm: {}, lg: {}}},
+      defaultVariants: {size: "sm"},
+      compoundSlots: [
+        {slots: ["title"], size: ["sm", "lg"], class: "active"},
+        {slots: ["icon"], size: "lg", class: "large"},
+      ],
+    });
+    const rule = menu.compoundSlots[0];
+
+    expect(menu().title()).toBe("title active");
+    // The first call skips the guard. The first snapshot must pick up this edit.
+    rule.slots[0] = "icon";
+    expect(menu().title()).toBe("title");
+    expect(menu().icon()).toBe("icon active");
+    const large = menu({size: "lg"});
+
+    expect(large.icon()).toBe("icon active large");
+    expect(menu({size: "lg"})).toBe(large);
+
+    rule.slots = ["title"];
+    const moved = menu({size: "lg"});
+
+    expect(moved.title()).toBe("title active");
+    expect(moved.icon()).toBe("icon large");
+    // A held result keeps its core. A variant override recomputes against the live index.
+    expect(large.icon()).toBe("icon active large");
+    expect(large.icon({className: "extra"})).toBe("icon active large extra");
+    expect(large.icon({size: "lg"})).toBe("icon large");
+    expect(menu().icon()).toBe("icon");
+    expect(menu().icon({size: "lg"})).toBe("icon large");
+    rule.slots.push("icon");
+    expect(menu().icon()).toBe("icon active");
+    rule.slots.length = 0;
+    expect(menu().title()).toBe("title");
+    expect(menu().icon()).toBe("icon");
+  });
+
+  test("can move a compound to a slot named constructor", () => {
+    const menu = factory({
+      slots: {title: "title", constructor: "item"},
+      compoundSlots: [{slots: ["title"], class: "active"}],
+    });
+
+    expect(menu().constructor()).toBe("item");
+    menu.compoundSlots[0].slots[0] = "constructor";
+    expect(menu().constructor()).toBe("item active");
+    expect(menu().title()).toBe("title");
+  });
+
+  test("retargets compound slots while the guard is unsafe and after recovery", () => {
+    const menu = factory({
+      slots: {title: "title", icon: "icon"},
+      variants: {size: {sm: {}}},
+      compoundVariants: [{size: ["sm"], class: "small"}],
+      compoundSlots: [{slots: ["title"], class: "active"}],
+    });
+    const sizes = menu.compoundVariants[0].size;
+    const targets = menu.compoundSlots[0].slots;
+
+    menu();
+    menu();
+    sizes.push(Number.NaN);
+    targets[0] = "icon";
+    expect(menu().icon()).toBe("icon active");
+    targets[0] = "title";
+    expect(menu().icon()).toBe("icon");
+    sizes.pop();
+    targets[0] = "icon";
+    const recovered = menu();
+
+    expect(recovered.icon()).toBe("icon active");
+    expect(menu()).toBe(recovered);
+  });
+
   test("a boolean prop meets a string compound condition", () => {
     const c = factory({
       base: "b",

@@ -305,6 +305,29 @@ describe("slots", () => {
     expect(text).toContain("size-3");
   });
 
+  test("traces the original core for class overrides and live targets for variant overrides", async () => {
+    const {tv: browserTV} = await loadBrowser();
+    const card = createCard(browserTV);
+
+    card();
+    const held = card();
+
+    card.compoundSlots[0].slots.pop();
+    const moved = card();
+
+    spies.log.mockClear();
+    expect(moved.icon({class: "extra"})).toBe("size-3 extra");
+    expect(rowsOf(spies).has("compounds")).toBe(false);
+
+    spies.log.mockClear();
+    expect(held.icon({className: "extra"})).toBe("size-3 opacity-80 extra");
+    expect(rowsOf(spies).get("compounds")).toEqual(["opacity-80"]);
+
+    spies.log.mockClear();
+    expect(held.icon({size: "sm"})).toBe("size-3");
+    expect(rowsOf(spies).has("compounds")).toBe(false);
+  });
+
   test("slot results are unchanged by the debug wrapper", async () => {
     const {tv: browserTV} = await loadBrowser();
     const debugged = createCard(browserTV);

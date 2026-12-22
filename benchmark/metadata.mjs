@@ -183,6 +183,14 @@ const scenarioMetadata = [
     description: `One warm component call and one base slot call (compound class: ${kind}).`,
     implementations: ["tv"],
   })),
+  {
+    id: "invocation/compound-retarget",
+    category: "invocation",
+    name: "Move compound slot",
+    description: "Move one rule between two slots and resolve both slots on every call.",
+    implementations: ["tv"],
+    requiresCapabilities: ["compoundRetarget"],
+  },
 ];
 
 export const scenarioMetadataById = new Map(

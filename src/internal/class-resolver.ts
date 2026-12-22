@@ -26,6 +26,7 @@ import {
 } from "./cache.js";
 import {
   compileResolvedOptions,
+  indexCompoundSlotsBySlot,
   invalidateCompoundClasses,
   normalizeClassValue,
   normalizeCompoundClasses,
@@ -630,6 +631,14 @@ const createVariantResolver = (
 type SlotsResult = Record<string, (slotProps?: AnyRecord) => string>;
 type SlotComputer = (propsRef?: AnyRecord, slotProps?: AnyRecord) => string;
 
+export const hasVariantOverride = (slotProps: AnyRecord): boolean => {
+  for (const key in slotProps) {
+    if (key !== "class" && key !== "className" && slotProps[key] !== undefined) return true;
+  }
+
+  return false;
+};
+
 const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): RuntimeComponent => {
   const {defaultVariants, deferredError, slots, variantKeys, variants: variantMap} = resolved;
 
@@ -660,7 +669,6 @@ const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
     variants = resolved.compiledVariants!;
     compoundVariants = resolved.compiledCompoundVariants!;
     compoundSlots = resolved.compiledCompoundSlots!;
-    const compoundSlotsBySlot = resolved.compiledCompoundSlotsBySlot!;
     keys = resolved.slotKeys!;
     hasCompounds = compoundVariants.length > 0 || compoundSlots.length > 0;
     mergeOverride = createLazyOverrideMerge(merge);
@@ -670,7 +678,6 @@ const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
 
     for (let i = 0; i < keys.length; i++) {
       const slotKey = keys[i];
-      const compoundSlotsForKey = compoundSlotsBySlot[slotKey] ?? EMPTY_ARRAY;
       // The slot's own classes are read live (in-place slot edits stay
       // visible), but keep their normalized identity while unchanged.
       let slotSource: unknown = undefined;
@@ -710,7 +717,7 @@ const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
           count = pushCompoundClasses(
             list,
             count,
-            compoundSlotsForKey,
+            resolved.compiledCompoundSlotsBySlot![slotKey] ?? EMPTY_ARRAY,
             defaultVariants,
             propsRef,
             slotProps,
@@ -739,19 +746,7 @@ const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
       result[slotKeys[i]] = (slotProps) => {
         if (slotProps == null) return core;
 
-        let hasVariantOverride = false;
-
-        for (const key in slotProps) {
-          if (key === "class" || key === "className") continue;
-          if (slotProps[key] !== undefined) {
-            hasVariantOverride = true;
-            break;
-          }
-        }
-
-        if (!hasVariantOverride) {
-          return overrideMerge(core, slotProps);
-        }
+        if (!hasVariantOverride(slotProps)) return overrideMerge(core, slotProps);
 
         return overrideMerge(compute(values, slotProps), slotProps);
       };
@@ -766,6 +761,11 @@ const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
     if (state === COMPOUNDS_UNCHANGED) return true;
 
     invalidateCompoundClasses(compoundVariants!, compoundSlots!);
+    // The first snapshot follows a cold call. Targets can already have moved,
+    // and unsafe metadata can keep changing while caching is disabled.
+    if (compoundSlots!.length) {
+      resolved.compiledCompoundSlotsBySlot = indexCompoundSlotsBySlot(compoundSlots!);
+    }
 
     if (state === COMPOUNDS_UNSAFE) return false;
 
