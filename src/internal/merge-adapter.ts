@@ -50,6 +50,12 @@ interface PartsEntry {
   r: string;
 }
 
+interface OverrideBucket {
+  key: string;
+  value: string;
+  rest?: Map<string, string>;
+}
+
 // Override value → class string; `0` and bigint zero keep their text like `cx`.
 const overrideText = (value: unknown): string =>
   typeof value === "string" ? value : value == null ? "" : joinClassValue(value as JoinClassValue);
@@ -131,8 +137,8 @@ export const createMergeApi = (engine: Engine, cn: CnFunction, cacheSize: number
   // `class` / `className` arrive as fresh strings with the same text on most
   // renders, so overrides are keyed by text (core → text → merged), with the
   // same doorkeeper admission and generation rotation as above.
-  let overrideCache = new Map<string, Map<string, string>>();
-  let prevOverrideCache = new Map<string, Map<string, string>>();
+  let overrideCache = new Map<string, OverrideBucket>();
+  let prevOverrideCache = new Map<string, OverrideBucket>();
   let overrideCount = 0;
   let memoCore = "";
   let memoFirst = "";
@@ -155,7 +161,9 @@ export const createMergeApi = (engine: Engine, cn: CnFunction, cacheSize: number
       if (inner !== undefined) overrideCache.set(core, inner); // promote
     }
 
-    let merged = inner === undefined ? undefined : inner.get(key);
+    // A single recurring override should not force every one-off string
+    // for this core through a Map lookup (and a fresh string hash).
+    let merged = inner?.key === key ? inner.value : inner?.rest?.get(key);
 
     if (merged === undefined) {
       const joined = joinOverride(core, first, second);
@@ -164,8 +172,8 @@ export const createMergeApi = (engine: Engine, cn: CnFunction, cacheSize: number
       if (!seenBefore(joined)) return mergeUncached(joined);
 
       merged = mergeString(joined);
-      if (inner === undefined) overrideCache.set(core, (inner = new Map()));
-      inner.set(key, merged);
+      if (inner === undefined) overrideCache.set(core, {key, value: merged});
+      else (inner.rest ??= new Map()).set(key, merged);
       if (++overrideCount > OVERRIDE_GENERATION_SIZE) {
         overrideCount = 0;
         prevOverrideCache = overrideCache;

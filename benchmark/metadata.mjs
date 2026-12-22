@@ -191,6 +191,13 @@ const scenarioMetadata = [
     implementations: ["tv"],
     requiresCapabilities: ["compoundRetarget"],
   },
+  {
+    id: "invocation/unique-classname-warm",
+    category: "invocation",
+    name: "Invoke SSR (warm override cache)",
+    description: "Five unique className calls after one recurring override per core.",
+    implementations: ["tv", "cva"],
+  },
 ];
 
 export const scenarioMetadataById = new Map(

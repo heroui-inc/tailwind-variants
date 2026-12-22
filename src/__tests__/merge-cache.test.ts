@@ -365,6 +365,27 @@ describe("override cache", () => {
     expect(counts.cached).toBe(warm.cached);
   });
 
+  test("keeps the first and subsequent overrides across promotion and clears both on reset", () => {
+    const {merger, counts} = createCountingMerger();
+    const api = createMergeApi({...merger, seenBefore: () => true}, cn, DEFAULT_CACHE_SIZE);
+    const {override} = api.adapter;
+    const core = "inline-flex px-2";
+
+    expect(override(core, "px-4", undefined)).toBe("inline-flex px-4");
+    expect(override(core, "px-6", "mt-1")).toBe("inline-flex px-6 mt-1");
+    // Rotate the generation, then read both entries from the promoted bucket.
+    for (let i = 0; i < 1024; i++) override(`item-${i}`, "p-2", undefined);
+    const warm = counts.cached;
+
+    expect(override(core, undefined, "px-4")).toBe("inline-flex px-4");
+    expect(override(core, "px-6", "mt-1")).toBe("inline-flex px-6 mt-1");
+    expect(counts.cached).toBe(warm);
+    api.reset();
+    override(core, "px-6", "mt-1");
+    override(core, "px-4", undefined);
+    expect(counts.cached).toBe(warm + 2);
+  });
+
   test("cacheSize 0 merges every override uncached", () => {
     const {merger, counts} = createCountingMerger();
     const cache = createCache(merger, 0);

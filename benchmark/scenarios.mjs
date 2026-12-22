@@ -403,6 +403,31 @@ export const scenarios = [
       };
     },
   },
+  {
+    ...metadata("invocation/unique-classname-warm"),
+    createTask(adapter) {
+      // The original outputs have already been checked across implementations.
+      // Verify the extra class keeps these cores out of the original SSR cache.
+      const original = adapter.prepare(buttonConfig)();
+      const component = adapter.prepare({...buttonConfig, base: `group ${buttonConfig.base}`})();
+      const counter = {next: 0};
+
+      for (const props of buttonProps) {
+        const core = adapter.invoke(component, props);
+        const recurring = {...props, className: "shadow-sm"};
+
+        assert.equal(core, `group ${adapter.invoke(original, props)}`);
+        assert.equal(adapter.invoke(component, recurring), `${core} shadow-sm`);
+        assert.equal(adapter.invoke(component, recurring), `${core} shadow-sm`);
+        assert.equal(
+          adapter.invoke(component, {...props, className: "w-[1rem]"}),
+          `${core} w-[1rem]`,
+        );
+      }
+
+      return () => callUniqueClassNameBatch(adapter, component, counter);
+    },
+  },
 ];
 
 const outputsFor = (adapter, options) => {

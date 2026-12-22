@@ -97,6 +97,9 @@ reciprocal rates. For example, 100 to 125 ops/s is +25% throughput and 10 to 8 m
   `className` on each of five calls per batch. Before timing, validation evaluates the
   same override samples once per implementation and reuses the outputs for both comparisons.
   Repeating a sample admits it to the override cache and changes the cost of later misses.
+- "Invoke SSR (warm override cache)" (`invocation/unique-classname-warm`) uses the same
+  five-call batch after applying one recurring override twice per core. A separate base class
+  keeps this setup from populating the original SSR row's cache.
 - "Invoke compound-heavy" (`invocation/compounds-heavy`) runs a recipe with twelve compound
   variants.
 - "Invoke lite + injected twMerge" (`invocation/lite-inject`) runs the lite entry with this
