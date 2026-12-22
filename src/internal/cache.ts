@@ -104,10 +104,10 @@ export type CompoundsState =
   | typeof COMPOUNDS_CHANGED
   | typeof COMPOUNDS_UNSAFE;
 
-type CompoundSources = {
-  compoundVariants: readonly Pick<CompiledCompoundVariant, "conditionKeys" | "source">[];
-  compoundSlots: readonly Pick<CompiledCompoundSlot, "conditionKeys" | "source">[];
-};
+type CompoundSources = readonly Pick<
+  CompiledCompoundVariant | CompiledCompoundSlot,
+  "conditionKeys" | "source"
+>[];
 
 // Snapshot kinds: the live value is compared against the stored token.
 const KIND_PRIMITIVE = 0; // token is the value itself (identity)
@@ -242,45 +242,32 @@ const recordSlots = (snapshot: Snapshot, index: number, slots: unknown): void =>
   snapshot.tokens[index] = value === undefined ? undefined : value.slice();
 };
 
-// Fills a fresh snapshot. Returns false when any value is unsafe.
-const takeSnapshot = (
+// Append this group to the snapshot, keeping the order used by compareSnapshot.
+const recordCompounds = (
   snapshot: Snapshot,
-  compoundVariants: CompoundSources["compoundVariants"],
-  compoundSlots: CompoundSources["compoundSlots"],
-) => {
-  let index = 0;
+  compounds: CompoundSources,
+  includeSlots: boolean,
+): boolean => {
+  let index = snapshot.kinds.length;
 
-  for (let i = 0; i < compoundVariants.length; i++) {
-    const {conditionKeys, source} = compoundVariants[i];
-
-    for (let j = 0; j < conditionKeys.length; j++) {
-      if (!recordValue(snapshot, index++, source[conditionKeys[j]])) return false;
-    }
-    if (!recordValue(snapshot, index++, source.class)) return false;
-    if (!recordValue(snapshot, index++, source.className)) return false;
-  }
-
-  for (let i = 0; i < compoundSlots.length; i++) {
-    const {conditionKeys, source} = compoundSlots[i];
+  for (let i = 0; i < compounds.length; i++) {
+    const {conditionKeys, source} = compounds[i];
 
     for (let j = 0; j < conditionKeys.length; j++) {
       if (!recordValue(snapshot, index++, source[conditionKeys[j]])) return false;
     }
-    recordSlots(snapshot, index++, source.slots);
+    if (includeSlots) recordSlots(snapshot, index++, source.slots);
     if (!recordValue(snapshot, index++, source.class)) return false;
     if (!recordValue(snapshot, index++, source.className)) return false;
   }
-
-  snapshot.kinds.length = index;
-  snapshot.tokens.length = index;
 
   return true;
 };
 
 const compareSnapshot = (
   {kinds, tokens}: Snapshot,
-  compoundVariants: CompoundSources["compoundVariants"],
-  compoundSlots: CompoundSources["compoundSlots"],
+  compoundVariants: CompoundSources,
+  compoundSlots: CompoundSources,
 ): number => {
   const size = kinds.length;
   let index = 0;
@@ -332,10 +319,7 @@ const compareSnapshot = (
 export const createCompoundsGuard = () => {
   let snapshot: Snapshot | null = null;
 
-  return (
-    compoundVariants: CompoundSources["compoundVariants"],
-    compoundSlots: CompoundSources["compoundSlots"],
-  ): CompoundsState => {
+  return (compoundVariants: CompoundSources, compoundSlots: CompoundSources): CompoundsState => {
     if (snapshot !== null) {
       const state = compareSnapshot(snapshot, compoundVariants, compoundSlots);
 
@@ -349,7 +333,10 @@ export const createCompoundsGuard = () => {
 
     const next: Snapshot = {kinds: [], tokens: []};
 
-    if (!takeSnapshot(next, compoundVariants, compoundSlots)) {
+    if (
+      !recordCompounds(next, compoundVariants, false) ||
+      !recordCompounds(next, compoundSlots, true)
+    ) {
       snapshot = null;
 
       return COMPOUNDS_UNSAFE;

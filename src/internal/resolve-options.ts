@@ -306,7 +306,6 @@ export const resolveOptions = (options: AnyRecord, configProp?: TVConfig): Resol
   } = options;
 
   const hasSlots = rawSlots !== undefined;
-  const slotProps = hasSlots ? rawSlots : {};
   const originalExtend = extendInput as RuntimeExtend;
   // Single parent: use the component directly (same path as pre-multi-extend, no fold).
   // Multiple parents: fold left-to-right into one synthetic recipe for the child-merge path.
@@ -344,7 +343,7 @@ export const resolveOptions = (options: AnyRecord, configProp?: TVConfig): Resol
   const componentSlots = hasSlots
     ? {
         base: componentBase,
-        ...slotProps,
+        ...rawSlots,
       }
     : {};
   const slots = isExtendedSlotsEmpty

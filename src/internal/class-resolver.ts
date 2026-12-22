@@ -235,22 +235,23 @@ export const pushVariantClassesBySlot = (
   return count;
 };
 
-const pushCompoundVariantClasses = (
+// Flat recipes and compoundSlots both resolve a single class string per rule.
+const pushCompoundClasses = (
   list: string[],
   count: number,
-  compoundVariants: CompiledCompoundVariant[],
+  compounds: (CompiledCompoundVariant | CompiledCompoundSlot)[],
   defaultVariants: AnyRecord,
   props?: AnyRecord,
+  slotProps?: AnyRecord,
 ): number => {
-  for (let i = 0; i < compoundVariants.length; i++) {
-    const compoundVariant = compoundVariants[i];
-    let classes = compoundVariant.classes;
+  for (let i = 0; i < compounds.length; i++) {
+    const compound = compounds[i];
+    let classes = compound.classes;
 
     if (classes === "") continue;
-    if (!matchesConditions(compoundVariant, defaultVariants, props)) continue;
+    if (!matchesConditions(compound, defaultVariants, props, slotProps)) continue;
     // Normalized on first match only, so unused compounds cost nothing.
-    if (classes === null)
-      classes = compoundVariant.classes = normalizeCompoundClasses(compoundVariant.source);
+    if (classes === null) classes = compound.classes = normalizeCompoundClasses(compound.source);
     if (classes) list[count++] = classes;
   }
 
@@ -281,28 +282,6 @@ const pushCompoundVariantClassesBySlot = (
 
     const classes = slotClasses[slotKey];
 
-    if (classes) list[count++] = classes;
-  }
-
-  return count;
-};
-
-const pushCompoundSlotClasses = (
-  list: string[],
-  count: number,
-  compoundSlotsForKey: CompiledCompoundSlot[],
-  defaultVariants: AnyRecord,
-  props?: AnyRecord,
-  slotProps?: AnyRecord,
-): number => {
-  for (let i = 0; i < compoundSlotsForKey.length; i++) {
-    const compoundSlot = compoundSlotsForKey[i];
-    let classes = compoundSlot.classes;
-
-    if (classes === "") continue;
-    if (!matchesConditions(compoundSlot, defaultVariants, props, slotProps)) continue;
-    if (classes === null)
-      classes = compoundSlot.classes = normalizeCompoundClasses(compoundSlot.source);
     if (classes) list[count++] = classes;
   }
 
@@ -548,13 +527,7 @@ const createVariantResolver = (
     if (baseClasses) list[count++] = baseClasses;
     count = pushVariantClasses(list, count, compiledVariants!, defaultVariants, props);
     if (compiledCompoundVariants!.length > 0) {
-      count = pushCompoundVariantClasses(
-        list,
-        count,
-        compiledCompoundVariants!,
-        defaultVariants,
-        props,
-      );
+      count = pushCompoundClasses(list, count, compiledCompoundVariants!, defaultVariants, props);
     }
 
     return merge.parts(list, count);
@@ -682,15 +655,7 @@ const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
   const ensureCompiled = () => {
     if (keys !== null) return;
 
-    if (
-      resolved.compiledVariants === null ||
-      resolved.compiledCompoundVariants === null ||
-      resolved.compiledCompoundSlots === null ||
-      resolved.compiledCompoundSlotsBySlot === null ||
-      resolved.slotKeys === null
-    ) {
-      compileResolvedOptions(resolved);
-    }
+    compileResolvedOptions(resolved);
 
     variants = resolved.compiledVariants!;
     compoundVariants = resolved.compiledCompoundVariants!;
@@ -742,7 +707,7 @@ const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
             propsRef,
             slotProps,
           );
-          count = pushCompoundSlotClasses(
+          count = pushCompoundClasses(
             list,
             count,
             compoundSlotsForKey,

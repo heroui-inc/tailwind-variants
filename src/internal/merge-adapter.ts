@@ -86,13 +86,7 @@ export const createMergeApi = (engine: Engine, cn: CnFunction, cacheSize: number
       return seenBefore(first) ? mergeString(first) : mergeUncached(first);
     }
 
-    if (!cached) {
-      let joined = first;
-
-      for (let i = 1; i < count; i++) joined += ` ${list[i]}`;
-
-      return mergeUncached(joined);
-    }
+    if (!cached) return mergeUncached(joinParts(list, count));
 
     let bucket = partsCache.get(first);
 
@@ -115,9 +109,7 @@ export const createMergeApi = (engine: Engine, cn: CnFunction, cacheSize: number
       }
     }
 
-    let joined = first;
-
-    for (let i = 1; i < count; i++) joined += ` ${list[i]}`;
+    const joined = joinParts(list, count);
 
     // first sighting: merge straight through, remember nothing
     if (!seenBefore(joined)) return mergeUncached(joined);
