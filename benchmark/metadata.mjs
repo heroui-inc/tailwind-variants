@@ -1,3 +1,5 @@
+import {compoundClassValues} from "./workloads.mjs";
+
 const scenarioMetadata = [
   {
     id: "construction/no-slots",
@@ -174,6 +176,13 @@ const scenarioMetadata = [
     description: "TV-only variant matrix using custom spacing and font-size groups.",
     implementations: ["tv"],
   },
+  ...Object.keys(compoundClassValues).map((kind) => ({
+    id: `invocation/compound-${kind}`,
+    category: "invocation",
+    name: `Compound class (${kind})`,
+    description: `One warm component call and one base slot call (compound class: ${kind}).`,
+    implementations: ["tv"],
+  })),
 ];
 
 export const scenarioMetadataById = new Map(

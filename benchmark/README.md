@@ -124,6 +124,14 @@ set `NO_COLOR=1` to disable ANSI colors.
 - Custom Tailwind Merge configuration runs in a separate final phase because TV's merger cache
   is process-global.
 
+## Compound cache
+
+The four `invocation/compound-{primitive,array,object,nested}` rows each measure one warm
+component call and one base slot call. They use the same active condition and must all
+produce `flex px-2` before timing. Only the representation of the compound class changes,
+from a string to a string array, a flat slot object or a nested object with an array.
+The nested case exercises the JSON fallback.
+
 ## Multi-parent `extend`
 
 Multi-extend folds parents at **definition time** only. The per-call / invocation path is the
