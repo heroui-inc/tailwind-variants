@@ -335,7 +335,7 @@ export const resolveOptions = (options: AnyRecord, configProp?: TVConfig): Resol
   const isExtendedSlotsEmpty = !extend?.slots || isEmptyObject(extend.slots);
   const componentBase = hasSlots
     ? isExtendedSlotsEmpty && extend?.base
-      ? cx(baseProp, extend.base)
+      ? cx(extend.base, baseProp)
       : typeof baseProp === "string" || baseProp == null
         ? baseProp
         : cx(baseProp)

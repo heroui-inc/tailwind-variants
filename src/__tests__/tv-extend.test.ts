@@ -553,6 +553,19 @@ describe("tv.extend (advanced composition)", () => {
     expect(title()).toHaveClass(["title"]);
   });
 
+  test("lets the child base override the parent base when the child adds slots", () => {
+    const parent = tv({base: "p-2 text-sm"});
+    const card = tv({
+      extend: parent,
+      base: "p-4",
+      slots: {
+        title: "font-bold",
+      },
+    });
+
+    expect(card().base()).toBe("text-sm p-4");
+  });
+
   test("lets child slots.base replace folded parent/root base", () => {
     const chrome = tv({base: "parent-chrome"});
     const panel = tv({
