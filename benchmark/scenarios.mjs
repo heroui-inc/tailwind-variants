@@ -2,12 +2,15 @@ import {extendTailwindMerge} from "tailwind-merge";
 
 import {scenarioMetadataById} from "./metadata.mjs";
 import {
+  activeProps,
   animatedConfig,
   buttonConfig,
   buttonProps,
   classInputs,
+  compoundClassValues,
   compoundHeavyConfig,
   compoundHeavyProps,
+  compoundSnapshotConfig,
   customButtonConfig,
   customMergeConfig,
   focusableConfig,
@@ -357,6 +360,19 @@ export const scenarios = [
       return () => callButtonBatch(adapter, component);
     },
   },
+  ...Object.keys(compoundClassValues).map((kind) => ({
+    ...metadata(`invocation/compound-${kind}`),
+    createTask(adapter) {
+      const component = adapter.createSlots(compoundSnapshotConfig(kind));
+
+      // Check both the cold result and the snapshot before measuring cache hits.
+      for (let i = 0; i < 3; i++) {
+        assert.equal(component(activeProps).base(), "flex px-2");
+      }
+
+      return () => consume(component(activeProps).base());
+    },
+  })),
 ];
 
 const outputsFor = (adapter, options) => {

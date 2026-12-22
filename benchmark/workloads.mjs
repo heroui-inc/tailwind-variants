@@ -140,6 +140,22 @@ export const compoundHeavyProps = [
   {intent: "danger", size: "md"},
 ];
 
+// Same slot output and condition across all four snapshot representations.
+export const compoundClassValues = {
+  primitive: "px-2",
+  array: ["px-2"],
+  object: {base: "px-2"},
+  nested: {base: ["px-2"]},
+};
+
+export const compoundSnapshotConfig = (kind) => ({
+  slots: {base: "flex"},
+  variants: {active: {true: {}}},
+  compoundVariants: [{active: true, class: compoundClassValues[kind]}],
+});
+
+export const activeProps = {active: true};
+
 // Stable string instances for the `cn` argument-identity scenarios.
 export const cnStableInputs = {
   base: "inline-flex items-center justify-center rounded-md border px-4 py-2 text-sm font-medium",
