@@ -1,9 +1,4 @@
-import type {
-  AnyRecord,
-  CompiledCompoundSlot,
-  CompiledCompoundVariant,
-  MergeAdapter,
-} from "./types.js";
+import type {AnyRecord, CompiledCompound, MergeAdapter} from "./types.js";
 
 const VARIANT_CACHE_LIMIT = 256;
 
@@ -54,14 +49,15 @@ const toPropsToken = (value: unknown): string | symbol => {
   return UNCACHEABLE;
 };
 
-// `record[key]`, with inherited Object.prototype methods read as unset (all but
-// `__proto__` are functions). Only function values pay the own check.
+// Ignore inherited Object.prototype members, including the legacy accessor.
 export const readOwn = (record: AnyRecord | undefined, key: string): any => {
   if (record == null) return undefined;
 
   const value = record[key];
 
-  return typeof value === "function" && !Object.hasOwn(record, key) ? undefined : value;
+  return (typeof value === "function" || key === "__proto__") && !Object.hasOwn(record, key)
+    ? undefined
+    : value;
 };
 
 // Effective value of one prop: defaults, then props, then slot props.
@@ -104,10 +100,7 @@ export type CompoundsState =
   | typeof COMPOUNDS_CHANGED
   | typeof COMPOUNDS_UNSAFE;
 
-type CompoundSources = readonly Pick<
-  CompiledCompoundVariant | CompiledCompoundSlot,
-  "conditionKeys" | "source"
->[];
+type CompoundSources = readonly Pick<CompiledCompound, "conditionKeys" | "source">[];
 
 // Snapshot kinds: the live value is compared against the stored token.
 const KIND_PRIMITIVE = 0; // token is the value itself (identity)
@@ -186,16 +179,16 @@ const recordValue = (snapshot: Snapshot, index: number, value: unknown): boolean
   return recordJson(snapshot, index, value);
 };
 
-const matchArray = (items: unknown[], value: unknown): number => {
+export const matchesArray = (items: unknown[], value: unknown): boolean => {
   // A callable is a primitive token here. Array.isArray can throw on a revoked proxy.
   if (typeof value !== "object" || !Array.isArray(value) || value.length !== items.length) {
-    return MISMATCH;
+    return false;
   }
   for (let i = 0; i < items.length; i++) {
-    if (!Object.is(items[i], value[i])) return MISMATCH;
+    if (!Object.is(items[i], value[i])) return false;
   }
 
-  return MATCH;
+  return true;
 };
 
 // Objects and JSON text, the rare kinds.
@@ -227,20 +220,15 @@ const matchStructured = (kind: number, token: unknown, value: unknown): number =
 // Fast path for primitives and primitive arrays, nearly every compound value.
 const matchValue = (kind: number, token: unknown, value: unknown): number => {
   if (kind === KIND_PRIMITIVE) return Object.is(token, value) ? MATCH : MISMATCH;
-  if (kind === KIND_ARRAY) return matchArray(token as unknown[], value);
+  if (kind === KIND_ARRAY) return matchesArray(token as unknown[], value) ? MATCH : MISMATCH;
 
   return matchStructured(kind, token, value);
 };
 
-// Compound-slot `slots` lists were only ever joined; anything else is ignored.
-const slotsValue = (slots: unknown): unknown => (Array.isArray(slots) ? slots : undefined);
-
-const recordSlots = (snapshot: Snapshot, index: number, slots: unknown): void => {
-  const value = slotsValue(slots) as unknown[] | undefined;
-
-  snapshot.kinds[index] = value === undefined ? KIND_PRIMITIVE : KIND_ARRAY;
-  snapshot.tokens[index] = value === undefined ? undefined : value.slice();
-};
+// Only lists of slot names have targets. A missing list resolves like an empty one.
+const NO_TARGETS: string[] = [];
+export const slotTargets = (slots: unknown): string[] =>
+  Array.isArray(slots) ? slots : NO_TARGETS;
 
 // Append this group to the snapshot, keeping the order used by compareSnapshot.
 const recordCompounds = (
@@ -256,7 +244,10 @@ const recordCompounds = (
     for (let j = 0; j < conditionKeys.length; j++) {
       if (!recordValue(snapshot, index++, source[conditionKeys[j]])) return false;
     }
-    if (includeSlots) recordSlots(snapshot, index++, source.slots);
+    if (includeSlots) {
+      snapshot.kinds[index] = KIND_ARRAY;
+      snapshot.tokens[index++] = slotTargets(source.slots).slice();
+    }
     if (!recordValue(snapshot, index++, source.class)) return false;
     if (!recordValue(snapshot, index++, source.className)) return false;
   }
@@ -297,7 +288,7 @@ const compareSnapshot = (
       state = matchValue(kinds[index], tokens[index], source[conditionKeys[j]]);
       if (state !== MATCH) return state;
     }
-    state = matchValue(kinds[index], tokens[index], slotsValue(source.slots));
+    state = matchValue(kinds[index], tokens[index], slotTargets(source.slots));
     if (state !== MATCH) return state;
     index++;
     state = matchValue(kinds[index], tokens[index], source.class);
@@ -436,8 +427,8 @@ type PropsCache<T> = {
 // `keys` must hold every prop key the cached value depends on: the variant
 // axes plus the compound condition keys outside them. Any other prop (`id`,
 // `onClick`, `children`, ...) cannot change the classes and is never read, so
-// it neither misses nor bypasses the cache. Callers build a new cache when the
-// key set can change (compound metadata edits).
+// it neither misses nor bypasses the cache. Callers clear cached results after
+// compound edits, keeping the keys captured at compilation.
 export const createPropsCache = <T>(
   keys: readonly string[],
   limit = VARIANT_CACHE_LIMIT,

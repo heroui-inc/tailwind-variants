@@ -277,6 +277,31 @@ const createCache = (merger: Engine, cacheSize = DEFAULT_CACHE_SIZE) =>
   createMergeApi(merger, cn, cacheSize).adapter;
 
 describe("override cache", () => {
+  test("does not keep a whole core's history alive across generation rotations", () => {
+    const {merger, counts} = createCountingMerger();
+    const {override} = createCache({...merger, seenBefore: () => true});
+
+    override("base", "old", undefined);
+    for (let i = 0; i < 3100; i++) {
+      override("base", `item-${i}`, undefined);
+      override("base", "hot", undefined);
+    }
+    const before = counts.cached;
+
+    override("base", "old", undefined);
+    expect(counts.cached).toBe(before + 1);
+    override("base", "hot", undefined);
+    expect(counts.cached).toBe(before + 1);
+  });
+
+  test("distinguishes a literal null character from a pair of overrides", () => {
+    const {merger} = createCountingMerger();
+    const {override} = createCache({...merger, seenBefore: () => true});
+
+    expect(override("base", "x", "y")).toBe("base x y");
+    expect(override("base", "x\0y", undefined)).toBe("base x\0y");
+  });
+
   test("keys by text: a new string instance with the same text hits after warmup", () => {
     const {merger, counts} = createCountingMerger();
     const cache = createCache(merger);

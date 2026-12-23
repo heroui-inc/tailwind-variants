@@ -1,8 +1,7 @@
 import type {TVConfig} from "../config.js";
 import type {
   AnyRecord,
-  CompiledCompoundSlot,
-  CompiledCompoundVariant,
+  CompiledCompound,
   CompiledVariant,
   NormalizedOption,
   ResolvedOptions,
@@ -20,6 +19,7 @@ import {
   normalizeClassString,
 } from "../utils.js";
 
+import {matchesArray, slotTargets} from "./cache.js";
 import {defaultConfig} from "./default-config.js";
 import {joinClassValue} from "./join-class-value.js";
 
@@ -75,7 +75,7 @@ const mergeRecipe = (acc: RecipeFields, next: RecipeFields): RecipeFields => {
     slots = {};
   } else if (accSlotsEmpty) {
     // Later parent introduces slots; fold earlier base into the base slot.
-    slots = acc.base != null ? joinObjects({base: acc.base}, {...next.slots}) : {...next.slots};
+    slots = acc.base != null ? joinObjects({base: acc.base}, next.slots) : {...next.slots};
   } else if (nextSlotsEmpty) {
     slots = next.base != null ? joinObjects({...acc.slots}, {base: next.base}) : {...acc.slots};
   } else {
@@ -141,7 +141,7 @@ const appendSlotClasses = (target: SlotClassMap, slotKey: string, classes: strin
 // Per-slot `class` / `className` of a compound. Strings and arrays belong to
 // the `base` slot; an object spreads over its slot keys.
 export const normalizeCompoundSlotClasses = (source: AnyRecord): SlotClassMap => {
-  const target: SlotClassMap = {};
+  const target: SlotClassMap = Object.create(null);
   const values = [source.class, source.className];
 
   for (let i = 0; i < values.length; i++) {
@@ -150,7 +150,7 @@ export const normalizeCompoundSlotClasses = (source: AnyRecord): SlotClassMap =>
     if (typeof value === "string" || Array.isArray(value)) {
       appendSlotClasses(target, "base", normalizeClassValue(value));
     } else if (value && typeof value === "object") {
-      for (const slotKey in value) {
+      for (const slotKey of Object.keys(value)) {
         appendSlotClasses(target, slotKey, normalizeClassValue(value[slotKey]));
       }
     }
@@ -193,9 +193,9 @@ export const normalizeVariantOption = (
   if (!slotMode || typeof raw === "string" || Array.isArray(raw)) {
     normalized = normalizeClassValue(raw);
   } else if (raw && typeof raw === "object") {
-    const map: SlotClassMap = {};
+    const map: SlotClassMap = Object.create(null);
 
-    for (const slotKey in raw as AnyRecord) {
+    for (const slotKey of Object.keys(raw)) {
       const classes = normalizeClassValue((raw as AnyRecord)[slotKey]);
 
       if (classes) map[slotKey] = classes;
@@ -206,8 +206,8 @@ export const normalizeVariantOption = (
     normalized = "";
   }
 
-  (variant.normalizedFrom ??= {})[optionKey] = raw;
-  (variant.normalized ??= {})[optionKey] = normalized;
+  (variant.normalizedFrom ??= Object.create(null))[optionKey] = raw;
+  (variant.normalized ??= Object.create(null))[optionKey] = normalized;
 
   return normalized;
 };
@@ -216,8 +216,8 @@ export const normalizeVariantOption = (
 // live `source` the next time the compound matches, so a metadata edit is
 // picked up without normalizing compounds that never apply.
 export const invalidateCompoundClasses = (
-  compoundVariants: CompiledCompoundVariant[],
-  compoundSlots: CompiledCompoundSlot[],
+  compoundVariants: CompiledCompound[],
+  compoundSlots: CompiledCompound[],
 ): void => {
   for (let i = 0; i < compoundVariants.length; i++) {
     compoundVariants[i].classes = null;
@@ -229,57 +229,48 @@ export const invalidateCompoundClasses = (
   }
 };
 
-const compileCompoundVariants = (compoundVariants: unknown): CompiledCompoundVariant[] => {
-  if (!Array.isArray(compoundVariants) || compoundVariants.length === 0) return [];
-  const result: CompiledCompoundVariant[] = [];
+// Both kinds capture the rule object and its condition names on first
+// use. Values stay live, while structural edits require a new recipe.
+const compileCompounds = (rules: unknown, slotMode: boolean): CompiledCompound[] => {
+  const result: CompiledCompound[] = [];
 
-  for (let i = 0; i < compoundVariants.length; i++) {
-    const compoundVariant = compoundVariants[i];
+  if (!Array.isArray(rules)) return result;
+  for (let i = 0; i < rules.length; i++) {
+    const source = rules[i];
     const conditionKeys: string[] = [];
 
-    for (const key in compoundVariant) {
-      if (key !== "class" && key !== "className") {
+    for (const key in source) {
+      if (key !== "class" && key !== "className" && !(slotMode && key === "slots")) {
         conditionKeys.push(key);
       }
     }
-
-    result.push({conditionKeys, source: compoundVariant, classes: null, slotClasses: null});
-  }
-
-  return result;
-};
-
-const compileCompoundSlots = (compoundSlots: unknown): CompiledCompoundSlot[] => {
-  if (!Array.isArray(compoundSlots) || compoundSlots.length === 0) return [];
-  const result: CompiledCompoundSlot[] = [];
-
-  for (let i = 0; i < compoundSlots.length; i++) {
-    const compoundSlot = compoundSlots[i];
-    const conditionKeys: string[] = [];
-
-    for (const key in compoundSlot) {
-      if (key !== "slots" && key !== "class" && key !== "className") {
-        conditionKeys.push(key);
-      }
-    }
-
-    result.push({conditionKeys, source: compoundSlot, classes: null});
+    result.push({conditionKeys, source, classes: null, slotClasses: null});
   }
 
   return result;
 };
 
 export const indexCompoundSlotsBySlot = (
-  compiledCompoundSlots: CompiledCompoundSlot[],
-): Record<string, CompiledCompoundSlot[]> => {
-  const index: Record<string, CompiledCompoundSlot[]> = Object.create(null);
+  compiledCompoundSlots: CompiledCompound[],
+  previous?: Record<string, CompiledCompound[]> | null,
+): Record<string, CompiledCompound[]> => {
+  // This runs on invalidation only. Class or condition changes can reuse
+  // the index, even while unsafe values disable the main snapshot.
+  if (
+    previous &&
+    compiledCompoundSlots.every(
+      (rule) => rule.targets && matchesArray(rule.targets, slotTargets(rule.source.slots)),
+    )
+  ) {
+    return previous;
+  }
+  const index: Record<string, CompiledCompound[]> = Object.create(null);
 
   for (let i = 0; i < compiledCompoundSlots.length; i++) {
     const compoundSlot = compiledCompoundSlots[i];
-    const slots = compoundSlot.source.slots;
+    const slots = slotTargets(compoundSlot.source.slots);
 
-    if (!Array.isArray(slots)) continue;
-
+    compoundSlot.targets = slots.slice();
     for (let j = 0; j < slots.length; j++) {
       const slotKey = slots[j];
 
@@ -397,8 +388,8 @@ export const compileResolvedOptions = (resolved: ResolvedOptions): ResolvedOptio
   if (resolved.compiledVariants !== null) return resolved;
 
   resolved.compiledVariants = compileVariants(resolved.variants, resolved.variantKeys);
-  resolved.compiledCompoundVariants = compileCompoundVariants(resolved.compoundVariants);
-  resolved.compiledCompoundSlots = compileCompoundSlots(resolved.compoundSlots);
+  resolved.compiledCompoundVariants = compileCompounds(resolved.compoundVariants, false);
+  resolved.compiledCompoundSlots = compileCompounds(resolved.compoundSlots, true);
   resolved.compiledCompoundSlotsBySlot = indexCompoundSlotsBySlot(resolved.compiledCompoundSlots);
   resolved.slotKeys = Object.keys(resolved.slots);
 

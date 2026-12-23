@@ -65,6 +65,30 @@ const callUniqueClassNameBatch = (adapter, component, counter) => {
   }
 };
 
+// A distinct base per scenario keeps the override histories independent.
+const prepareOverrides = (adapter, prefix, count) => {
+  const original = adapter.prepare(buttonConfig)();
+  const component = adapter.prepare({...buttonConfig, base: `${prefix} ${buttonConfig.base}`})();
+  const batches = Array.from({length: count}, (_, i) =>
+    buttonProps.map((props) => ({...props, className: `test-override-${i}`})),
+  );
+
+  for (const [i, input] of buttonProps.entries()) {
+    const core = `${prefix} ${adapter.invoke(original, input)}`;
+
+    assert.equal(adapter.invoke(component, input), core, "Expected an isolated override core");
+    for (const batch of batches) {
+      const props = batch[i];
+      const expected = `${core} ${props.className}`;
+
+      assert.equal(adapter.invoke(component, props), expected);
+      assert.equal(adapter.invoke(component, props), expected);
+    }
+  }
+
+  return {component, batches};
+};
+
 const callMultiExtendBatch = (adapter, component) => {
   for (let i = 0; i < multiExtendProps.length; i++) {
     consume(adapter.invoke(component, multiExtendProps[i]));
@@ -419,6 +443,65 @@ export const scenarios = [
         assert.equal(core, `group ${adapter.invoke(original, props)}`);
         assert.equal(adapter.invoke(component, recurring), `${core} shadow-sm`);
         assert.equal(adapter.invoke(component, recurring), `${core} shadow-sm`);
+        assert.equal(
+          adapter.invoke(component, {...props, className: "w-[1rem]"}),
+          `${core} w-[1rem]`,
+        );
+      }
+
+      return () => callUniqueClassNameBatch(adapter, component, counter);
+    },
+  },
+  {
+    ...metadata("invocation/compound-class-edit"),
+    createTask(adapter) {
+      const component = adapter.createSlots({
+        slots: {title: "heading", icon: "glyph"},
+        compoundSlots: [{slots: ["title"], class: "active"}],
+      });
+      const rule = component.compoundSlots[0];
+      const edit = () => {
+        rule.class = rule.class === "active" ? "inactive" : "active";
+
+        return component();
+      };
+
+      component();
+      for (const expected of ["heading inactive", "heading active"]) {
+        const slots = edit();
+
+        assert.deepEqual([slots.title(), slots.icon()], [expected, "glyph"]);
+      }
+
+      return () => {
+        const slots = edit();
+
+        consume(slots.title());
+        consume(slots.icon());
+      };
+    },
+  },
+  ...[2, 8].map((count) => ({
+    ...metadata(`invocation/overrides-${count}`),
+    createTask(adapter) {
+      const {component, batches} = prepareOverrides(adapter, `recurring-${count}`, count);
+      let next = 0;
+
+      return () => {
+        for (const props of batches[next]) consume(adapter.invoke(component, props));
+        next = (next + 1) % count;
+      };
+    },
+  })),
+  {
+    ...metadata("invocation/unique-classname-warm-two"),
+    createTask(adapter) {
+      const {component} = prepareOverrides(adapter, "unique-two", 2);
+      const counter = {next: 0};
+
+      for (const props of buttonProps) {
+        const core = adapter.invoke(component, props);
+
         assert.equal(
           adapter.invoke(component, {...props, className: "w-[1rem]"}),
           `${core} w-[1rem]`,

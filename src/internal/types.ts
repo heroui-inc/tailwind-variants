@@ -35,20 +35,15 @@ export type CompiledVariant = {
   normalized: Record<string, NormalizedOption> | null;
 };
 
-export type CompiledCompoundVariant = {
+export type CompiledCompound = {
   conditionKeys: string[];
   source: AnyRecord;
-  // Normalized `class` + `className` (variants mode); null until first match.
+  // Normalized classes are filled on first match. Only compound variants
+  // on a slotted recipe need the per-slot map.
   classes: string | null;
-  // Normalized `class` + `className` per slot (slots mode); null until first match.
   slotClasses: SlotClassMap | null;
-};
-
-export type CompiledCompoundSlot = {
-  conditionKeys: string[];
-  source: AnyRecord;
-  // Normalized `class` + `className`, applied to every listed slot; null until first match.
-  classes: string | null;
+  // Only compoundSlots capture targets, when building the slot index.
+  targets?: string[];
 };
 
 export type RuntimeResult = string | Record<string, (slotProps?: AnyRecord) => string>;
@@ -72,6 +67,8 @@ export type RuntimeTV = (options: AnyRecord, configProp?: TVConfig) => RuntimeCo
 
 export type ResolvedOptions = {
   config: TVConfig;
+  // Installed only for browser debug traces. Entries live as long as the slot results.
+  debugSlotProps?: WeakMap<object, AnyRecord | undefined>;
   // Original `extend` input (single parent, array, or null).
   extend: RuntimeExtend;
   base: any;
@@ -81,9 +78,9 @@ export type ResolvedOptions = {
   compoundVariants: any[];
   compoundSlots: any[];
   compiledVariants: CompiledVariant[] | null;
-  compiledCompoundVariants: CompiledCompoundVariant[] | null;
-  compiledCompoundSlots: CompiledCompoundSlot[] | null;
-  compiledCompoundSlotsBySlot: Record<string, CompiledCompoundSlot[]> | null;
+  compiledCompoundVariants: CompiledCompound[] | null;
+  compiledCompoundSlots: CompiledCompound[] | null;
+  compiledCompoundSlotsBySlot: Record<string, CompiledCompound[]> | null;
   deferredError: TypeError | null;
   mode: "plain" | "variants" | "slots";
   slotKeys: string[] | null;
