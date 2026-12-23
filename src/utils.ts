@@ -64,9 +64,7 @@ export const cx = function cx(): CnReturn {
     }
   }
 
-  if (!result) return "";
-
-  return stringNeedsNormalize(result) ? removeExtraSpaces(result) : result;
+  return normalizeClassString(result);
 } as <T extends CnOptions>(...classnames: T) => CnReturn;
 
 export const falsyToString = <T>(value: T): T | string =>

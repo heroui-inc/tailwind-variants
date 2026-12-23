@@ -5,7 +5,7 @@
  * injected `twMerge` function.
  */
 
-import type {TWMConfig, TwMergeFn} from "../config.js";
+import type {TWMConfig} from "../config.js";
 import type {CnOptions, CnReturn} from "../types.js";
 import type {JoinClassValue} from "./join-class-value.js";
 import type {CnFunction, Engine} from "./merge-engine/types.js";
@@ -14,6 +14,7 @@ import type {MergeAdapter, MergeAdapterFactory} from "./types.js";
 import {cx, isEmptyObject} from "../utils.js";
 
 import {cn, DEFAULT_CACHE_SIZE, engine} from "./engine-instance.js";
+import {createFunctionAdapter, joinParts} from "./join-adapter.js";
 import {joinClassValue} from "./join-class-value.js";
 import {state} from "./state.js";
 
@@ -221,40 +222,18 @@ const customMergeConfigError = (): TypeError =>
       "with `twMerge`.",
   );
 
-// Recipe strings are whitespace-normalized at compile time, so a plain join equals `cx`.
-const joinParts = (list: readonly string[], count: number): string => {
-  if (count === 0) return "";
-
-  let joined = list[0]!;
-
-  for (let i = 1; i < count; i++) joined += ` ${list[i]}`;
-
-  return joined;
-};
-
-// `twMerge: false`: `cx` only.
-const joinAdapter: MergeAdapter = {
-  parts: joinParts,
-  override: (core, classValue, classNameValue) =>
-    cx(core, classValue as JoinClassValue, classNameValue as JoinClassValue),
-};
-
-// `twMerge: fn`: join, then hand the whole string to the injected function.
-const createFunctionAdapter = (merge: TwMergeFn): MergeAdapter => {
-  const apply = (joined: string): string => (joined ? merge(joined) : "");
-
-  return {
-    parts: (list, count) => apply(joinParts(list, count)),
-    override: (core, classValue, classNameValue) =>
-      apply(cx(core, classValue as JoinClassValue, classNameValue as JoinClassValue)),
-  };
-};
+// `twMerge: false`: join only.
+const joinAdapter: MergeAdapter = {parts: joinParts, override: cx as MergeAdapter["override"]};
 
 // Adapter for the merge modes every entry supports. Returns null for a custom
 // table config, which only the `tailwind-variants/config` entry can serve.
 export const createBaseMergeAdapter = (config: TWMConfig): MergeAdapter | null => {
   if (config.twMerge === false) return joinAdapter;
-  if (typeof config.twMerge === "function") return createFunctionAdapter(config.twMerge);
+  const merge = config.twMerge;
+
+  if (typeof merge === "function") {
+    return createFunctionAdapter(joinParts, (joined) => (joined ? merge(joined) : ""));
+  }
   if (hasCustomMergeConfig(config)) return null;
 
   return defaultApi.adapter;
