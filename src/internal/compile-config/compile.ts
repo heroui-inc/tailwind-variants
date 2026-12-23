@@ -15,8 +15,8 @@ import {getDefaultConfig} from "./default-config.js";
 import {mergeConfigs} from "./merge-configs.js";
 
 /** `{ extend, override }`, a `(defaultConfig) => config` function, or a complete config. */
-export type CreateMergerConfig =
-  | ConfigExtension
+export type CreateMergerConfig<C extends string = string, T extends string = string> =
+  | ConfigExtension<C, T>
   | ((defaultConfig: AnyConfig) => AnyConfig)
   | AnyConfig;
 

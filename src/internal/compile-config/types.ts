@@ -544,8 +544,21 @@ export type AnyThemeGroupIds = string;
 /** Merger config with unrestricted class-group and theme-group IDs. */
 export type AnyConfig = Config<AnyClassGroupIds, AnyThemeGroupIds>;
 
+// A typed extension only needs the groups it changes, even for a finite id union.
+type GroupRecord<Ids extends string, Value> = string extends Ids
+  ? Record<string, Value>
+  : Partial<Record<Ids, Value>>;
+
+type ExtensionGroups<C extends string, T extends string> = Partial<
+  Omit<Config<C, T>, "theme" | "classGroups">
+> & {
+  theme?: GroupRecord<T, ClassGroup<T>>;
+  classGroups?: GroupRecord<C, ClassGroup<T>>;
+};
+
 /** Merger config: `override` replaces class groups, `extend` appends to them. */
-export interface ConfigExtension extends Partial<ConfigStaticPart> {
-  override?: Partial<AnyConfig>;
-  extend?: Partial<AnyConfig>;
+export interface ConfigExtension<C extends string = string, T extends string = string>
+  extends Partial<ConfigStaticPart> {
+  override?: ExtensionGroups<C, T>;
+  extend?: ExtensionGroups<C, T>;
 }

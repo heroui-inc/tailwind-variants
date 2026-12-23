@@ -9,7 +9,13 @@
 
 import type {TWMCustomConfig, TWMergeConfig} from "../config.js";
 import type {CnOptions, CnReturn} from "../types.js";
-import type {AnyConfig, ConfigExtension} from "./compile-config/types.js";
+import type {
+  AnyConfig,
+  ConfigExtension,
+  DefaultClassGroupIds,
+  DefaultThemeGroupIds,
+  NoInfer,
+} from "./compile-config/types.js";
 import type {JoinClassValue} from "./join-class-value.js";
 import type {CnFunction, Engine} from "./merge-engine/types.js";
 import type {MergeAdapterFactory} from "./types.js";
@@ -202,8 +208,16 @@ export type TwMergeFunction = Engine["merge"];
  * same arguments as `twMerge`, so it can be injected through `twMerge` on any
  * entry (including lite) or used directly.
  */
-export const createTwMerge = (input: CreateMergerConfig): TwMergeFunction =>
-  getApiFor(input).engine.merge;
+export const createTwMerge = <
+  AdditionalClassGroupIds extends string = string,
+  AdditionalThemeGroupIds extends string = string,
+>(
+  input?: CreateMergerConfig<
+    DefaultClassGroupIds | NoInfer<AdditionalClassGroupIds>,
+    DefaultThemeGroupIds | NoInfer<AdditionalThemeGroupIds>
+  >,
+): TwMergeFunction =>
+  (input === undefined ? defaultApi : getApiFor(input as CreateMergerConfig)).engine.merge;
 
 /** tailwind-merge's `extendTailwindMerge`: same input shapes, same result. */
 export const extendTailwindMerge = createTwMerge;
