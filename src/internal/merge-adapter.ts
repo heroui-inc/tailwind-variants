@@ -56,16 +56,12 @@ interface OverrideBucket {
   rest?: Map<string, string>;
 }
 
+const lookupOverride = (bucket: OverrideBucket | undefined, key: string) =>
+  bucket?.key === key ? bucket.value : bucket?.rest?.get(key);
+
 // Override value → class string; `0` and bigint zero keep their text like `cx`.
 const overrideText = (value: unknown): string =>
   typeof value === "string" ? value : value == null ? "" : joinClassValue(value as JoinClassValue);
-
-const joinOverride = (core: string, first: string, second: string): string => {
-  if (!core) return first ? (second ? `${first} ${second}` : first) : second;
-  if (!first) return second ? `${core} ${second}` : core;
-
-  return second ? `${core} ${first} ${second}` : `${core} ${first}`;
-};
 
 // Build the adapter for an engine. `cacheSize === 0` bypasses the override
 // cache and the doorkeeper: every call joins and runs `mergeUncached`.
@@ -138,7 +134,7 @@ export const createMergeApi = (engine: Engine, cn: CnFunction, cacheSize: number
   // renders, so overrides are keyed by text (core → text → merged), with the
   // same doorkeeper admission and generation rotation as above.
   let overrideCache = new Map<string, OverrideBucket>();
-  let prevOverrideCache = new Map<string, OverrideBucket>();
+  let prevOverrideCache: Map<string, OverrideBucket> | undefined;
   let overrideCount = 0;
   let memoCore = "";
   let memoFirst = "";
@@ -150,28 +146,24 @@ export const createMergeApi = (engine: Engine, cn: CnFunction, cacheSize: number
     const second = overrideText(classNameValue);
 
     if (!first && !second) return core;
-    if (!cached) return mergeUncached(joinOverride(core, first, second));
     if (core === memoCore && first === memoFirst && second === memoSecond) return memoResult;
 
-    const key = first ? (second ? `${first}\0${second}` : first) : second;
-    let inner = overrideCache.get(core);
-
-    if (inner === undefined) {
-      inner = prevOverrideCache.get(core);
-      if (inner !== undefined) overrideCache.set(core, inner); // promote
-    }
-
-    // A single recurring override should not force every one-off string
-    // for this core through a Map lookup (and a fresh string hash).
-    let merged = inner?.key === key ? inner.value : inner?.rest?.get(key);
+    // Use exactly the text that follows the core, including the separator.
+    const key = first && second ? `${first} ${second}` : first || second;
+    if (!cached) return mergeUncached(core ? `${core} ${key}` : key);
+    const inner = overrideCache.get(core);
+    let merged = lookupOverride(inner, key);
 
     if (merged === undefined) {
-      const joined = joinOverride(core, first, second);
+      // Promote just this entry. Sharing the previous bucket kept every old
+      // override alive indefinitely for a core used in every generation.
+      merged = prevOverrideCache && lookupOverride(prevOverrideCache.get(core), key);
+      if (merged === undefined) {
+        const joined = core ? `${core} ${key}` : key;
 
-      // first sighting: merge straight through, remember nothing
-      if (!seenBefore(joined)) return mergeUncached(joined);
-
-      merged = mergeString(joined);
+        if (!seenBefore(joined)) return mergeUncached(joined);
+        merged = mergeString(joined);
+      }
       if (inner === undefined) overrideCache.set(core, {key, value: merged});
       else (inner.rest ??= new Map()).set(key, merged);
       if (++overrideCount > OVERRIDE_GENERATION_SIZE) {
@@ -198,7 +190,7 @@ export const createMergeApi = (engine: Engine, cn: CnFunction, cacheSize: number
       prevPartsCache = new Map();
       partsCount = 0;
       overrideCache = new Map();
-      prevOverrideCache = new Map();
+      prevOverrideCache = undefined;
       overrideCount = 0;
       memoCore = "";
       memoFirst = "";
