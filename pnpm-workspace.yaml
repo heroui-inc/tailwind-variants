@@ -5,4 +5,5 @@ allowBuilds:
   esbuild: true
 
 overrides:
-  "giget@1>tar": 7.5.22
+  # giget 1 still requests tar 6 through changelogithub. Keep the fix scoped to that chain.
+  "giget@1>tar": 8.1.12

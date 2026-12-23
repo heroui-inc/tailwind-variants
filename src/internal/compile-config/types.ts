@@ -94,10 +94,7 @@ export type ThemeObject<ThemeGroupIds extends string> = Record<
 >;
 export type ClassGroup<ThemeGroupIds extends string> = readonly ClassDefinition<ThemeGroupIds>[];
 type ClassDefinition<ThemeGroupIds extends string> =
-  | string
-  | ClassValidator
-  | ThemeGetter
-  | ClassObject<ThemeGroupIds>;
+  string | ClassValidator | ThemeGetter | ClassObject<ThemeGroupIds>;
 export type ClassValidator = (classPart: string) => boolean;
 export interface ThemeGetter {
   (theme: ThemeObject<AnyThemeGroupIds>): ClassGroup<AnyClassGroupIds>;

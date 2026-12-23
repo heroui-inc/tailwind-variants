@@ -4,8 +4,7 @@ import type {ClassNameValue as ClassValue} from "./internal/merge-engine/types.j
 export type {ClassValue};
 
 export type ClassProp<V = ClassValue> =
-  | {class?: V; className?: never}
-  | {class?: never; className?: V};
+  {class?: V; className?: never} | {class?: never; className?: V};
 
 type TVBaseName = "base";
 type TVScreens = "initial";
@@ -113,18 +112,10 @@ type VariantOptionKeys<O> = string extends keyof O
 // Prefer string option keys so array values do not leak `number` into props.
 type VariantValue<V, K> = K extends keyof V ? StringToBoolean<VariantOptionKeys<V[K]>> : never;
 type VariantValueWithBooleanUndefined<V, K> =
-  | VariantValue<V, K>
-  | (boolean extends VariantValue<V, K> ? undefined : never);
+  VariantValue<V, K> | (boolean extends VariantValue<V, K> ? undefined : never);
 
 type CnClassValue =
-  | string
-  | number
-  | bigint
-  | boolean
-  | null
-  | undefined
-  | CnClassDictionary
-  | CnClassArray;
+  string | number | bigint | boolean | null | undefined | CnClassDictionary | CnClassArray;
 
 interface CnClassDictionary {
   [key: string]: any;
@@ -274,8 +265,7 @@ type TVCompoundVariantAxes<
 
 // `tv()` input also takes readonly lists; exported types stay mutable.
 type CompoundCondition<T, Input extends boolean> =
-  | T
-  | (Input extends true ? ReadonlyArray<T> : Array<T>);
+  T | (Input extends true ? ReadonlyArray<T> : Array<T>);
 
 export type TVCompoundVariants<
   V extends TVVariantsShape,
@@ -452,8 +442,7 @@ type TVMergedVariants<V extends TVVariantsShape, EV extends TVVariantsShape> = M
 
 /** Accept a single parent recipe or a list of independent parent recipes. */
 export type TVExtendInput<E extends TVReturnTypeLike<any, any> = TVReturnTypeLike<any, any>> =
-  | E
-  | readonly E[];
+  E | readonly E[];
 
 // Fold a parent list left-to-right with {@link MergeVariantMaps}. Mirrors
 // {@link MergedSlotsFromParents}; both read one parent via the shared
@@ -476,9 +465,7 @@ type MergedSlotsFromParents<T extends readonly TVReturnTypeLike<any, any>[]> = T
   : undefined;
 
 export type TVExtend =
-  | TVReturnTypeLike<any, any>
-  | readonly TVReturnTypeLike<any, any>[]
-  | undefined;
+  TVReturnTypeLike<any, any> | readonly TVReturnTypeLike<any, any>[] | undefined;
 
 export interface TVReturnProps<
   V extends TVVariantsShape,

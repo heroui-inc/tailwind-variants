@@ -96,9 +96,7 @@ export const COMPOUNDS_UNSAFE = 2;
 export type CompoundsGuard = ReturnType<typeof createCompoundsGuard>;
 
 export type CompoundsState =
-  | typeof COMPOUNDS_UNCHANGED
-  | typeof COMPOUNDS_CHANGED
-  | typeof COMPOUNDS_UNSAFE;
+  typeof COMPOUNDS_UNCHANGED | typeof COMPOUNDS_CHANGED | typeof COMPOUNDS_UNSAFE;
 
 type CompoundSources = readonly Pick<CompiledCompound, "conditionKeys" | "source">[];
 
