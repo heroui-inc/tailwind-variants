@@ -204,3 +204,67 @@ manifests run the full suite. The result table is visible in the workflow log.
 Pass `--json-out <path>` (or set `BENCHMARK_RESULTS_PATH` in CI) to emit machine-readable results as
 `{timestamp, commit, options, noiseThreshold, versions, variants[], utilities[]}` for cross-run
 comparison.
+
+## Optional interop suite
+
+Run this separately from the two standard suites. It uses the same temporary
+npm cache and published reference packages, without adding an application dependency.
+Use the repository's pinned Node version. Build once before direct Node commands.
+
+```sh
+pnpm build
+node --expose-gc benchmark/run.mjs --suite interop --json-out /tmp/interop.json
+TV_INTEROP_REVERSE=1 node --expose-gc benchmark/run.mjs --suite interop --json-out /tmp/interop-reverse.json
+node --expose-gc benchmark/override-retention.mjs
+node --expose-gc benchmark/override-retention.mjs --lite-cn
+```
+
+This approximates [discussion #321](https://github.com/heroui-inc/tailwind-variants/discussions/321).
+Each task invokes a prebuilt recipe 500 times. The table shows batches per second and
+relative margin of error. JSON stores rates in `results[].hz`, the implementation order, versions and
+bundle sizes in bytes. The timing and quick-mode rules above apply. Compare the current
+default and injected paths against their respective released controls. Compare `lite-cn`
+with `lite-tv` to separate external engine costs from function injection costs.
+
+| Scenario under `interop/` | Batch |
+| --- | --- |
+| `lite-inject-cn` | Six variant axes, five sizes in rotation, no overrides |
+| `stable-override` | One recurring `class` per size |
+| `rotating-overrides` | Eight recurring classes per size, continuing across batches |
+| `500-overrides` | 500 distinct classes, same set on every batch |
+| `repeated-classname` | Fresh props and dynamically constructed `className`, repeating the same 500 texts |
+| `unique-classname` | Fresh props and never-repeated `className` text including during warmup |
+| `slots` | Five parent selections in rotation, three slot reads per selection |
+| `slot-overrides` | Same three reads with a recurring base slot override |
+
+The first four rows reuse prepared props. Compare the two dynamic rows to include the
+same allocation and string construction in both the repeated and SSR cases.
+Two full batches of every row must agree across all builds before timing. Validation and
+timing load distinct module instances to avoid warming the measured caches. Run the heap
+diagnostics in fresh processes. Heap deltas are observations, not timing or pass thresholds.
+
+The size fixtures bundle two consumer exports (`tv`, `cn`) as minified production ESM.
+The timed builds are current and released TV with their own defaults, current and released
+Lite with the external merger, and current Lite with TV's own merger. Three extra fixtures
+measure size and verify outputs only. `mixed` imports TV and the separate cn package,
+`tv-merge` sources cn from TV's merge entry, and `lite-project` uses cn/engine with tables
+compiled from the fixture and a small safelist. The latter estimates a narrow project's
+size. Dynamic and third-party classes outside the fixture can require more groups.
+
+## Merge compatibility
+
+The default utilities suite runs a differential check after timing and includes its
+`parity` counts in JSON. Vitest uses the installed tailwind-merge reference offline.
+The benchmark also uses published cn. The 45 ordered tokens run against each other
+unmodified and with two variant prefixes (6,075 pairs). Unknown differences fail.
+
+- Required agreement covers both merge methods, with separate checks for nested arrays,
+  objects, modifiers, Unicode whitespace, custom spacing, groups and prefixes.
+- TV treats unlabeled non-numeric font values as families and preserves lone numeric
+  zero. The matrix checks the precise alternative outputs and counts differences
+  against cn. A future upstream fix can reduce the counts.
+- Plain font sizes must override earlier leading, as in tailwind-merge 3.7.3.
+  Legacy `bg-gradient-to-*` follows the background color group as in cn 0.5.2.
+- Separate fixtures pin both reference outputs where cn 0.5.2 and tailwind-merge
+  3.7.3 differ on truncation, transform boxes, translation, arbitrary mask angles,
+  and font-relative lengths. TV follows cn on these inputs.

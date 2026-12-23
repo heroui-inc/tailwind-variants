@@ -1,10 +1,23 @@
-import {tv} from "../dist/index.js";
-
+import {installLatestCn} from "./released.mjs";
 import assert from "node:assert/strict";
+import {pathToFileURL} from "node:url";
 
 // Run in a fresh process. Heap measurements should never warm the timed suites.
 if (!global.gc) throw new Error("Run node --expose-gc benchmark/override-retention.mjs");
 
+const loadTV = async () => {
+  if (process.argv.length === 2) return (await import("../dist/index.js")).tv;
+  if (process.argv[2] !== "--lite-cn") throw new Error("Expected --lite-cn or no arguments");
+
+  const {createTV} = await import("../dist/lite.js");
+  const {entryPath, version} = installLatestCn();
+  const {twMerge} = await import(pathToFileURL(entryPath).href);
+
+  console.log(`Lite with cn@${version}`);
+  return createTV({twMerge});
+};
+
+const tv = await loadTV();
 const button = tv({base: "inline-flex"});
 const hot = {className: "shadow-sm"};
 const heapUsed = () => {
