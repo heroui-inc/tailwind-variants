@@ -5,7 +5,7 @@
  * injected `twMerge` function.
  */
 
-import type {TWMConfig, TwMergeFn} from "../config.js";
+import type {TWMConfig} from "../config.js";
 import type {CnOptions, CnReturn} from "../types.js";
 import type {JoinClassValue} from "./join-class-value.js";
 import type {CnFunction, Engine} from "./merge-engine/types.js";
@@ -14,6 +14,7 @@ import type {MergeAdapter, MergeAdapterFactory} from "./types.js";
 import {cx, isEmptyObject} from "../utils.js";
 
 import {cn, DEFAULT_CACHE_SIZE, engine} from "./engine-instance.js";
+import {createFunctionAdapter, joinParts} from "./join-adapter.js";
 import {joinClassValue} from "./join-class-value.js";
 import {state} from "./state.js";
 
@@ -50,16 +51,18 @@ interface PartsEntry {
   r: string;
 }
 
+interface OverrideBucket {
+  key: string;
+  value: string;
+  rest?: Map<string, string>;
+}
+
+const lookupOverride = (bucket: OverrideBucket | undefined, key: string) =>
+  bucket?.key === key ? bucket.value : bucket?.rest?.get(key);
+
 // Override value → class string; `0` and bigint zero keep their text like `cx`.
 const overrideText = (value: unknown): string =>
   typeof value === "string" ? value : value == null ? "" : joinClassValue(value as JoinClassValue);
-
-const joinOverride = (core: string, first: string, second: string): string => {
-  if (!core) return first ? (second ? `${first} ${second}` : first) : second;
-  if (!first) return second ? `${core} ${second}` : core;
-
-  return second ? `${core} ${first} ${second}` : `${core} ${first}`;
-};
 
 // Build the adapter for an engine. `cacheSize === 0` bypasses the override
 // cache and the doorkeeper: every call joins and runs `mergeUncached`.
@@ -86,13 +89,7 @@ export const createMergeApi = (engine: Engine, cn: CnFunction, cacheSize: number
       return seenBefore(first) ? mergeString(first) : mergeUncached(first);
     }
 
-    if (!cached) {
-      let joined = first;
-
-      for (let i = 1; i < count; i++) joined += ` ${list[i]}`;
-
-      return mergeUncached(joined);
-    }
+    if (!cached) return mergeUncached(joinParts(list, count));
 
     let bucket = partsCache.get(first);
 
@@ -115,9 +112,7 @@ export const createMergeApi = (engine: Engine, cn: CnFunction, cacheSize: number
       }
     }
 
-    let joined = first;
-
-    for (let i = 1; i < count; i++) joined += ` ${list[i]}`;
+    const joined = joinParts(list, count);
 
     // first sighting: merge straight through, remember nothing
     if (!seenBefore(joined)) return mergeUncached(joined);
@@ -139,8 +134,8 @@ export const createMergeApi = (engine: Engine, cn: CnFunction, cacheSize: number
   // `class` / `className` arrive as fresh strings with the same text on most
   // renders, so overrides are keyed by text (core → text → merged), with the
   // same doorkeeper admission and generation rotation as above.
-  let overrideCache = new Map<string, Map<string, string>>();
-  let prevOverrideCache = new Map<string, Map<string, string>>();
+  let overrideCache = new Map<string, OverrideBucket>();
+  let prevOverrideCache: Map<string, OverrideBucket> | undefined;
   let overrideCount = 0;
   let memoCore = "";
   let memoFirst = "";
@@ -152,28 +147,26 @@ export const createMergeApi = (engine: Engine, cn: CnFunction, cacheSize: number
     const second = overrideText(classNameValue);
 
     if (!first && !second) return core;
-    if (!cached) return mergeUncached(joinOverride(core, first, second));
     if (core === memoCore && first === memoFirst && second === memoSecond) return memoResult;
 
-    const key = first ? (second ? `${first}\0${second}` : first) : second;
-    let inner = overrideCache.get(core);
-
-    if (inner === undefined) {
-      inner = prevOverrideCache.get(core);
-      if (inner !== undefined) overrideCache.set(core, inner); // promote
-    }
-
-    let merged = inner === undefined ? undefined : inner.get(key);
+    // Use exactly the text that follows the core, including the separator.
+    const key = first && second ? `${first} ${second}` : first || second;
+    if (!cached) return mergeUncached(core ? `${core} ${key}` : key);
+    const inner = overrideCache.get(core);
+    let merged = lookupOverride(inner, key);
 
     if (merged === undefined) {
-      const joined = joinOverride(core, first, second);
+      // Promote just this entry. Sharing the previous bucket kept every old
+      // override alive indefinitely for a core used in every generation.
+      merged = prevOverrideCache && lookupOverride(prevOverrideCache.get(core), key);
+      if (merged === undefined) {
+        const joined = core ? `${core} ${key}` : key;
 
-      // first sighting: merge straight through, remember nothing
-      if (!seenBefore(joined)) return mergeUncached(joined);
-
-      merged = mergeString(joined);
-      if (inner === undefined) overrideCache.set(core, (inner = new Map()));
-      inner.set(key, merged);
+        if (!seenBefore(joined)) return mergeUncached(joined);
+        merged = mergeString(joined);
+      }
+      if (inner === undefined) overrideCache.set(core, {key, value: merged});
+      else (inner.rest ??= new Map()).set(key, merged);
       if (++overrideCount > OVERRIDE_GENERATION_SIZE) {
         overrideCount = 0;
         prevOverrideCache = overrideCache;
@@ -198,7 +191,7 @@ export const createMergeApi = (engine: Engine, cn: CnFunction, cacheSize: number
       prevPartsCache = new Map();
       partsCount = 0;
       overrideCache = new Map();
-      prevOverrideCache = new Map();
+      prevOverrideCache = undefined;
       overrideCount = 0;
       memoCore = "";
       memoFirst = "";
@@ -229,40 +222,18 @@ const customMergeConfigError = (): TypeError =>
       "with `twMerge`.",
   );
 
-// Recipe strings are whitespace-normalized at compile time, so a plain join equals `cx`.
-const joinParts = (list: readonly string[], count: number): string => {
-  if (count === 0) return "";
-
-  let joined = list[0]!;
-
-  for (let i = 1; i < count; i++) joined += ` ${list[i]}`;
-
-  return joined;
-};
-
-// `twMerge: false`: `cx` only.
-const joinAdapter: MergeAdapter = {
-  parts: joinParts,
-  override: (core, classValue, classNameValue) =>
-    cx(core, classValue as JoinClassValue, classNameValue as JoinClassValue),
-};
-
-// `twMerge: fn`: join, then hand the whole string to the injected function.
-const createFunctionAdapter = (merge: TwMergeFn): MergeAdapter => {
-  const apply = (joined: string): string => (joined ? merge(joined) : "");
-
-  return {
-    parts: (list, count) => apply(joinParts(list, count)),
-    override: (core, classValue, classNameValue) =>
-      apply(cx(core, classValue as JoinClassValue, classNameValue as JoinClassValue)),
-  };
-};
+// `twMerge: false`: join only.
+const joinAdapter: MergeAdapter = {parts: joinParts, override: cx as MergeAdapter["override"]};
 
 // Adapter for the merge modes every entry supports. Returns null for a custom
 // table config, which only the `tailwind-variants/config` entry can serve.
 export const createBaseMergeAdapter = (config: TWMConfig): MergeAdapter | null => {
   if (config.twMerge === false) return joinAdapter;
-  if (typeof config.twMerge === "function") return createFunctionAdapter(config.twMerge);
+  const merge = config.twMerge;
+
+  if (typeof merge === "function") {
+    return createFunctionAdapter(joinParts, (joined) => (joined ? merge(joined) : ""));
+  }
   if (hasCustomMergeConfig(config)) return null;
 
   return defaultApi.adapter;

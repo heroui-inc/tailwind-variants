@@ -279,7 +279,12 @@ describe("createTwMerge", () => {
   });
 });
 
-describe("lite entry with an external merge function", () => {
+const injectedEntries = [
+  ["default", createDefaultTV],
+  ["lite", createLiteTV],
+] as const;
+
+describe("external merge functions", () => {
   test("createTV and createCN call the injected function with the joined string", () => {
     const seen: string[] = [];
     const external = (classList: string) => {
@@ -310,5 +315,104 @@ describe("lite entry with an external merge function", () => {
 
     expect(liteTV({base: "px-2 px-4"})()).toBe("px-4");
     expect(createCN({twMerge: cnLike})("px-2", "px-4", "text-sm")).toBe("px-4 text-sm");
+  });
+});
+
+describe("merge compatibility across entry points", () => {
+  test("an injected factory does not change defaults or a sibling factory", () => {
+    const recipe = {base: "p-2 p-4"};
+    const external = createLiteTV({twMerge: () => "external"});
+    const other = createLiteTV({twMerge: () => "other"});
+
+    expect(external(recipe)()).toBe("external");
+    expect(other(recipe)()).toBe("other");
+    expect(external(recipe, {twMerge: false})()).toBe("p-2 p-4");
+    expect(external(recipe)()).toBe("external");
+    expect(createLiteTV()(recipe)()).toBe("p-2 p-4");
+    expect(defaultTV(recipe)()).toBe("p-4");
+    expect(defaultTV(recipe, {twMerge: false})()).toBe("p-2 p-4");
+    expect(defaultCnMerge("p-2", "p-4")()).toBe("p-4");
+  });
+
+  test.each(injectedEntries)(
+    "%s does not memoize an arbitrary injected function's override result",
+    (_, create) => {
+      let theme = "light";
+      const twMerge = (s: string) => (s.includes("px-8") ? s + " " + theme : s);
+      const render = create({twMerge})({base: "inline-flex px-2"});
+      const props = {className: "px-8"};
+
+      expect(render(props)).toBe("inline-flex px-2 px-8 light");
+      expect(render(props)).toBe("inline-flex px-2 px-8 light");
+      theme = "dark";
+      expect(render(props)).toBe("inline-flex px-2 px-8 dark");
+      expect(render({class: "px-8"})).toBe("inline-flex px-2 px-8 dark");
+    },
+  );
+
+  test.each(injectedEntries)("%s preserves cx semantics for injected overrides", (_, create) => {
+    const render = create({twMerge: (value) => value})({base: "inline-flex px-2"});
+    const core = "inline-flex px-2";
+
+    for (const value of [
+      "px-4",
+      " px-4  py-2 ",
+      "px-4\tpy-2",
+      "px-4\u00a0py-2",
+      "  ",
+      0,
+      0n,
+      ["px-4", 0],
+    ] as const) {
+      expect(render({class: value})).toBe(cx(core, value));
+      expect(render({className: value})).toBe(cx(core, value));
+    }
+
+    const empty = create({twMerge: (value) => value})({});
+    expect(empty({class: "px-4"})).toBe("px-4");
+    expect(empty({className: " px-4   py-2"})).toBe("px-4 py-2");
+  });
+
+  test.each(injectedEntries)(
+    "%s does not assume every merged core has normalized spaces",
+    (_, create) => {
+      const render = create({
+        twMerge: (value) => (value === "flex px-4" ? " flex\t px-4 " : value),
+      })({base: "flex", variants: {size: {sm: "px-2", lg: "px-4"}}});
+
+      expect(render({size: "sm", class: "p-1"})).toBe("flex px-2 p-1");
+      expect(render({size: "lg"})).toBe(" flex\t px-4 ");
+      expect(render({size: "lg", className: "p-2"})).toBe("flex px-4 p-2");
+      expect(render({size: "sm", className: "p-1"})).toBe("flex px-2 p-1");
+      expect(render({size: "lg", class: "p-3"})).toBe("flex px-4 p-3");
+    },
+  );
+
+  test("only lite skips the injected merger for single tokens", () => {
+    const twMerge = (value: string) => `merged-${value}`;
+
+    expect(createDefaultTV({twMerge})({})({className: "p-2"})).toBe("merged-p-2");
+    expect(createLiteTV({twMerge})({})({className: "p-2"})).toBe("p-2");
+    expect(createLiteTV({twMerge})({base: "flex"})({class: "p-2"})).toBe("merged-flex p-2");
+  });
+
+  test("curried lite cn calls the method on the supplied config", () => {
+    const config = {
+      prefix: "merged",
+      twMerge(value: string) {
+        return this.prefix + " " + value;
+      },
+    };
+
+    expect(cnLite("px-2")(config)).toBe("px-2");
+    expect(cnLite("px-2", "px-4")(config)).toBe("merged px-2 px-4");
+  });
+
+  test("lite cn stays curried and createCN preserves cx zero semantics", () => {
+    const bound = createCN({twMerge: defaultTwMerge});
+    expect(cnLite("a", 0)({twMerge: defaultTwMerge})).toBe("a 0");
+    expect(bound("a", 0)).toBe("a 0");
+    expect(bound([0n])).toBe("0");
+    expect(defaultCnMerge("a", 0)()).toBe("a");
   });
 });

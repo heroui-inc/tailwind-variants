@@ -37,7 +37,7 @@ jobs:
           cache: pnpm
 
       - name: Ensure npm supports trusted publishing
-        run: npm install -g npm@11
+        run: npm install -g npm@12
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

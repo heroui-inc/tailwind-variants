@@ -2,6 +2,7 @@ import type {JoinClassValue} from "./internal/join-class-value.js";
 import type {CnOptions, CnReturn} from "./types.js";
 
 import {joinClassValue} from "./internal/join-class-value.js";
+import {setOwn} from "./internal/set-own.js";
 
 const SPACE_REGEX = /\s+/g;
 const isArray = Array.isArray;
@@ -63,9 +64,7 @@ export const cx = function cx(): CnReturn {
     }
   }
 
-  if (!result) return "";
-
-  return stringNeedsNormalize(result) ? removeExtraSpaces(result) : result;
+  return normalizeClassString(result);
 } as <T extends CnOptions>(...classnames: T) => CnReturn;
 
 export const falsyToString = <T>(value: T): T | string =>
@@ -105,18 +104,10 @@ export const joinObjects = <T extends Record<string, unknown>, U extends Record<
   obj1: T,
   obj2: U,
 ): T & U => {
-  const target = obj1 as Record<string, any>;
+  for (const key of Object.keys(obj2)) {
+    const value = obj2[key];
 
-  for (const key in obj2) {
-    if (Object.hasOwn(obj2, key)) {
-      const val2 = obj2[key];
-
-      if (key in target) {
-        target[key] = cx(target[key], val2 as any);
-      } else {
-        target[key] = val2;
-      }
-    }
+    setOwn(obj1, key, Object.hasOwn(obj1, key) ? cx(obj1[key] as any, value as any) : value);
   }
 
   return obj1 as T & U;
@@ -163,35 +154,30 @@ export const mergeObjects = <T extends object, U extends object>(
 ): Record<string, unknown> => {
   const record1 = obj1 as Record<string, any>;
   const record2 = obj2 as Record<string, any>;
-  const result: Record<string, any> = {};
+  const result: Record<string, any> = {...record1};
 
-  for (const key in record1) {
-    const val1 = record1[key];
+  for (const key of Object.keys(record2)) {
+    const val2 = record2[key];
 
-    if (key in record2) {
-      const val2 = record2[key];
-
-      if (isArray(val1) || isArray(val2)) {
-        result[key] = flatMergeArrays(val2, val1);
-      } else if (isPlainObject(val1) && isPlainObject(val2)) {
-        result[key] = mergeObjects(val1, val2);
-      } else if (isPlainObject(val1) && typeof val2 === "string") {
-        // Child is a slot object, parent is a string: fold the parent into base.
-        result[key] = mergeObjects(val1, {base: val2});
-      } else if (typeof val1 === "string" && isPlainObject(val2)) {
-        // Child is a string, parent is a slot object: fold the child into base.
-        result[key] = mergeObjects({base: val1}, val2);
-      } else {
-        result[key] = val2 + " " + val1;
-      }
-    } else {
-      result[key] = val1;
+    if (!Object.hasOwn(result, key)) {
+      setOwn(result, key, val2);
+      continue;
     }
-  }
 
-  for (const key in record2) {
-    if (!(key in record1)) {
-      result[key] = record2[key];
+    const val1 = result[key];
+
+    if (isArray(val1) || isArray(val2)) {
+      result[key] = flatMergeArrays(val2, val1);
+    } else if (isPlainObject(val1) && isPlainObject(val2)) {
+      result[key] = mergeObjects(val1, val2);
+    } else if (isPlainObject(val1) && typeof val2 === "string") {
+      // Child is a slot object, parent is a string: fold the parent into base.
+      result[key] = mergeObjects(val1, {base: val2});
+    } else if (typeof val1 === "string" && isPlainObject(val2)) {
+      // Child is a string, parent is a slot object: fold the child into base.
+      result[key] = mergeObjects({base: val1}, val2);
+    } else {
+      result[key] = val2 + " " + val1;
     }
   }
 

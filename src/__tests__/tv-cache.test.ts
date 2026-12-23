@@ -14,6 +14,8 @@ import {
   createPropsCache,
   UNCACHEABLE,
 } from "../internal/cache.js";
+import {createClassResolver} from "../internal/class-resolver";
+import {resolveOptions} from "../internal/resolve-options";
 import {tv as liteTV} from "../lite";
 import {cx} from "../utils.js";
 
@@ -646,6 +648,26 @@ const createCounting = () => {
 };
 
 describe("compounds guard (snapshot and fallbacks)", () => {
+  test("reuses the slot index for class-only and unsafe edits until a target changes", () => {
+    const rule: AnyRecord = {slots: ["a"], class: "first"};
+    const resolved = resolveOptions({slots: {a: "", b: ""}, compoundSlots: [rule]});
+    const render = createClassResolver(resolved, joinAdapter);
+
+    render();
+    const index = resolved.compiledCompoundSlotsBySlot;
+
+    rule.class = "second";
+    render();
+    expect(resolved.compiledCompoundSlotsBySlot).toBe(index);
+    rule.class = [Number.NaN];
+    render();
+    expect(resolved.compiledCompoundSlotsBySlot).toBe(index);
+    rule.slots[0] = "b";
+    render();
+    expect(resolved.compiledCompoundSlotsBySlot?.a).toBeUndefined();
+    expect(resolved.compiledCompoundSlotsBySlot?.b?.[0].source).toBe(rule);
+  });
+
   const compound = (source: AnyRecord) =>
     [
       {
@@ -653,6 +675,40 @@ describe("compounds guard (snapshot and fallbacks)", () => {
         source,
       },
     ] as unknown as GuardInput;
+
+  test("refreshes the snapshot when a value changes representation", () => {
+    const values = ["a", null, undefined, ["a"], {title: "a"}, {title: ["a"]}];
+
+    for (const before of values) {
+      for (const after of values) {
+        const source = {class: before};
+        const compounds = compound(source);
+        const guard = createCompoundsGuard();
+
+        expect(guard(compounds, [])).toBe(COMPOUNDS_CHANGED);
+        source.class = after;
+        expect(guard(compounds, [])).toBe(
+          before === after ? COMPOUNDS_UNCHANGED : COMPOUNDS_CHANGED,
+        );
+        expect(guard(compounds, [])).toBe(COMPOUNDS_UNCHANGED);
+      }
+    }
+  });
+
+  test("does not inspect a revoked callable replacing an array on an inactive rule", () => {
+    const rule: AnyRecord = {active: false, class: ["hidden"]};
+    const button = tv({
+      variants: {active: {true: "visible"}},
+      compoundVariants: [rule],
+    });
+    const {proxy, revoke} = Proxy.revocable(() => {}, {});
+
+    button({active: true});
+    button({active: true});
+    revoke();
+    rule.class = proxy;
+    expect(button({active: true})).toBe("visible");
+  });
 
   test("reports unchanged until a snapshotted value changes in place", () => {
     const source: AnyRecord = {color: ["red", "blue"], size: "sm", class: "font-bold"};
@@ -1079,6 +1135,148 @@ const entryFactories: [string, (options: AnyRecord) => any][] = [
 ];
 
 describe.each(entryFactories)("cold and warm compound matching agree (%s)", (_, factory) => {
+  test.each(["constructor", "toString", "__proto__"])(
+    "resolves only explicit variant and compound classes for slot %s",
+    (key) => {
+      const menu = factory({
+        slots: {icon: "glyph", [key]: "item"},
+        variants: {tone: {a: {icon: "highlight"}, b: {[key]: "highlight"}}},
+        compoundVariants: [
+          {tone: "a", class: {icon: "accent"}},
+          {tone: "b", class: {[key]: "accent"}},
+        ],
+        compoundSlots: [{slots: ["icon"], class: "active"}],
+      });
+
+      for (let i = 0; i < 3; i++) {
+        const slots = menu({tone: "a"});
+
+        expect(Object.hasOwn(slots, key)).toBe(true);
+        expect(slots[key]()).toBe("item");
+        expect(slots.icon()).toBe("glyph highlight accent active");
+        expect(slots[key]({tone: "b"})).toBe("item highlight accent");
+      }
+      menu.compoundSlots[0].slots[0] = key;
+      expect(menu({tone: "b"})[key]()).toBe("item highlight accent active");
+    },
+  );
+
+  test("retargets compound slots across cold, static and dynamic calls", () => {
+    const menu = factory({
+      slots: {title: "title", icon: "icon"},
+      variants: {size: {sm: {}, lg: {}}},
+      defaultVariants: {size: "sm"},
+      compoundSlots: [
+        {slots: ["title"], size: ["sm", "lg"], class: "active"},
+        {slots: ["icon"], size: "lg", class: "large"},
+      ],
+    });
+    const rule = menu.compoundSlots[0];
+
+    expect(menu().title()).toBe("title active");
+    // The first call skips the guard. The first snapshot must pick up this edit.
+    rule.slots[0] = "icon";
+    expect(menu().title()).toBe("title");
+    expect(menu().icon()).toBe("icon active");
+    const large = menu({size: "lg"});
+
+    expect(large.icon()).toBe("icon active large");
+    expect(menu({size: "lg"})).toBe(large);
+
+    rule.slots = ["title"];
+    const moved = menu({size: "lg"});
+
+    expect(moved.title()).toBe("title active");
+    expect(moved.icon()).toBe("icon large");
+    // A held result keeps its core. A variant override recomputes against the live index.
+    expect(large.icon()).toBe("icon active large");
+    expect(large.icon({className: "extra"})).toBe("icon active large extra");
+    expect(large.icon({size: "lg"})).toBe("icon large");
+    expect(menu().icon()).toBe("icon");
+    expect(menu().icon({size: "lg"})).toBe("icon large");
+    rule.slots.push("icon");
+    expect(menu().icon()).toBe("icon active");
+    rule.slots.length = 0;
+    expect(menu().title()).toBe("title");
+    expect(menu().icon()).toBe("icon");
+  });
+
+  test("extends slot maps without inheriting prototype keys", () => {
+    const parent = factory({
+      slots: {icon: "glyph"},
+      variants: {tone: {a: {icon: "one", constructor: "accent"}}},
+    });
+    const child = factory({
+      extend: parent,
+      slots: {constructor: "item", ["__proto__"]: "custom"},
+      variants: {tone: {a: {icon: "two", ["__proto__"]: "highlight"}}},
+    });
+    const result = child({tone: "a"});
+
+    expect(result.constructor()).toBe("item accent");
+    expect(result.__proto__()).toBe("custom highlight");
+    expect(result.icon()).toBe("glyph one two");
+    expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+  });
+
+  test("keeps compiled rule identities and keys but follows edits to their fields", () => {
+    const menu = factory({
+      slots: {icon: "glyph", title: "heading"},
+      compoundSlots: [{slots: ["icon"], class: "first"}],
+    });
+    const rules = menu.compoundSlots;
+    const rule = rules[0];
+
+    expect(menu().icon()).toBe("glyph first");
+    rules[0] = {slots: ["title"], class: "replacement"};
+    rules.push({slots: ["icon"], class: "added"});
+    expect(menu().icon()).toBe("glyph first");
+    expect(menu().title()).toBe("heading");
+    rules.length = 0;
+    rule.hidden = true;
+    rule.slots = ["title"];
+    rule.class = "moved";
+    expect(menu().title()).toBe("heading moved");
+    expect(menu().icon()).toBe("glyph");
+  });
+
+  test("can move a compound to a slot named constructor", () => {
+    const menu = factory({
+      slots: {title: "title", constructor: "item"},
+      compoundSlots: [{slots: ["title"], class: "active"}],
+    });
+
+    expect(menu().constructor()).toBe("item");
+    menu.compoundSlots[0].slots[0] = "constructor";
+    expect(menu().constructor()).toBe("item active");
+    expect(menu().title()).toBe("title");
+  });
+
+  test("retargets compound slots while the guard is unsafe and after recovery", () => {
+    const menu = factory({
+      slots: {title: "title", icon: "icon"},
+      variants: {size: {sm: {}}},
+      compoundVariants: [{size: ["sm"], class: "small"}],
+      compoundSlots: [{slots: ["title"], class: "active"}],
+    });
+    const sizes = menu.compoundVariants[0].size;
+    const targets = menu.compoundSlots[0].slots;
+
+    menu();
+    menu();
+    sizes.push(Number.NaN);
+    targets[0] = "icon";
+    expect(menu().icon()).toBe("icon active");
+    targets[0] = "title";
+    expect(menu().icon()).toBe("icon");
+    sizes.pop();
+    targets[0] = "icon";
+    const recovered = menu();
+
+    expect(recovered.icon()).toBe("icon active");
+    expect(menu()).toBe(recovered);
+  });
+
   test("a boolean prop meets a string compound condition", () => {
     const c = factory({
       base: "b",
@@ -1571,6 +1769,30 @@ describe("slot overrides on cached slot results", () => {
 });
 
 describe.each(entryFactories)("Object.prototype-named variant axes (%s)", (_, factory) => {
+  test("a normalized option cannot turn an inherited method into a class", () => {
+    const menu = factory({base: "menu", variants: {tone: {a: ["accent"]}}});
+
+    expect(menu({tone: "a"})).toBe("menu accent");
+    for (const tone of ["constructor", "toString", "__proto__"]) {
+      expect(menu({tone})).toBe("menu");
+      expect(menu({tone})).toBe("menu");
+    }
+  });
+
+  test("accepts an explicitly declared __proto__ axis and option", () => {
+    const menu = factory({
+      slots: {base: "menu"},
+      variants: {["__proto__"]: {off: {base: "off"}, ["__proto__"]: {base: "on"}}},
+      defaultVariants: {["__proto__"]: "off"},
+      compoundSlots: [{slots: ["base"], ["__proto__"]: "off", class: "dim"}],
+    });
+
+    for (let i = 0; i < 3; i++) {
+      expect(menu({}).base()).toBe("menu off dim");
+      expect(menu({["__proto__"]: "__proto__"}).base()).toBe("menu on");
+    }
+  });
+
   test("slot recipes ignore inherited members of a plain props object", () => {
     const c = factory({
       slots: {base: "b"},

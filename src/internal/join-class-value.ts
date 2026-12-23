@@ -10,14 +10,7 @@ export interface ClassDictionary {
 }
 
 export type JoinClassValue =
-  | string
-  | number
-  | bigint
-  | boolean
-  | null
-  | undefined
-  | JoinClassValue[]
-  | ClassDictionary;
+  string | number | bigint | boolean | null | undefined | JoinClassValue[] | ClassDictionary;
 
 const isArray = Array.isArray;
 

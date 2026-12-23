@@ -553,6 +553,50 @@ describe("tv.extend (advanced composition)", () => {
     expect(title()).toHaveClass(["title"]);
   });
 
+  test("lets the child base override the parent base when the child adds slots", () => {
+    const parent = tv({base: "p-2 text-sm"});
+    const card = tv({
+      extend: parent,
+      base: "p-4",
+      slots: {
+        title: "font-bold",
+      },
+    });
+
+    expect(card().base()).toBe("text-sm p-4");
+  });
+
+  test("keeps the parent base before the child base when adding slots without merging", () => {
+    const parent = tv({base: "p-2 text-sm"});
+    const card = tv({extend: parent, base: "p-4", slots: {title: "font-bold"}}, {twMerge: false});
+
+    expect(card().base()).toBe("p-2 text-sm p-4");
+  });
+
+  test("keeps parent order before the child base when adding slots on lite", () => {
+    const first = tvLite({base: "p-2 text-sm"});
+    const second = tvLite({base: "p-3 text-lg"});
+    const card = tvLite({
+      extend: [first, second],
+      base: ["p-4", "rounded"],
+      slots: {title: "font-bold"},
+    });
+
+    expect(card().base()).toBe("p-2 text-sm p-3 text-lg p-4 rounded");
+  });
+
+  test("resolves base conflicts from left to right when adding slots to multiple parents", () => {
+    const first = tv({base: "p-2 text-sm"});
+    const second = tv({base: "p-3 text-lg"});
+    const card = tv({
+      extend: [first, second],
+      base: "p-4",
+      slots: {title: "font-bold"},
+    });
+
+    expect(card().base()).toBe("text-lg p-4");
+  });
+
   test("lets child slots.base replace folded parent/root base", () => {
     const chrome = tv({base: "parent-chrome"});
     const panel = tv({

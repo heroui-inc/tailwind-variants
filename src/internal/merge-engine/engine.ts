@@ -2,7 +2,7 @@
  * Compiled-table merge engine, vendored from shadcn-ui/cn (MIT). Conflict
  * rules follow tailwind-merge; the argument cache follows cnfast.
  *
- * Based on cn@0.2.5, synced through cn@0.5.0: the merge grammar and the
+ * Based on cn@0.2.5, synced through cn@0.5.2: the merge grammar and the
  * literal-set table encoding carry cn#74 (0.2.6), and `wrapClsx` carries the
  * churn-resistant argument cache from cn#152 (0.3.3). Local deltas: an unlabeled `font-[Inter]` is a
  * font family and `font-[700]` a weight (Tailwind v4, cn#23), and `cn(0)`

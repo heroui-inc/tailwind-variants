@@ -59,14 +59,24 @@ The two `cx` rows measure a different API shape: `cx` normalizes whitespace, kee
 `0`, and accepts objects. The `cn` column is the published shadcn-ui/cn package. The `twJoin`
 and `twMerge` rows are like-for-like against it.
 
+Utility validation runs each shared input once, in the same order for every implementation
+that supports it. A repeated `cn` call can populate the argument cache and teach it which
+arguments to expect next. Unequal validation histories can therefore change the cost of
+repeated calls even after warmup.
+
 The npm registry must be reachable even when packages are already cached, so the cache cannot
 silently turn a stale release into the baseline.
 
-Results are printed as one comparison table. Throughput uses compact human-readable units such as
+Each suite prints a comparison table. Throughput uses compact human-readable units such as
 `2.5M`, while relative margin of error and current-to-reference deltas remain visible. The summary
 counts improvements and regressions against the released TV baseline. Terminal output uses green
 for improvements, red for regressions, yellow for noise, and distinct colors for each implementation;
 set `NO_COLOR=1` to disable ANSI colors.
+
+Report the release version and both throughputs side by side. The displayed delta is
+`(current ops/s / released ops/s - 1) × 100%`, so a positive number means higher throughput.
+If reporting time per operation separately, label its units and compute the change from the
+reciprocal rates. For example, 100 to 125 ops/s is +25% throughput and 10 to 8 ms/op is −20% time.
 
 ## Measurement rules
 
@@ -84,7 +94,12 @@ set `NO_COLOR=1` to disable ANSI colors.
 - "Invoke hot + new className" (`invocation/hot-fresh-classname`) passes a new `className`
   string with the same text on every call, the React render shape.
 - "Invoke SSR (unique className)" (`invocation/unique-classname`) passes a never-repeating
-  `className`, so every merge is a first sighting.
+  `className` on each of five calls per batch. Before timing, validation evaluates the
+  same override samples once per implementation and reuses the outputs for both comparisons.
+  Repeating a sample admits it to the override cache and changes the cost of later misses.
+- "Invoke SSR (warm override cache)" (`invocation/unique-classname-warm`) uses the same
+  five-call batch after applying one recurring override twice per core. A separate base class
+  keeps this setup from populating the original SSR row's cache.
 - "Invoke compound-heavy" (`invocation/compounds-heavy`) runs a recipe with twelve compound
   variants.
 - "Invoke lite + injected twMerge" (`invocation/lite-inject`) runs the lite entry with this
@@ -124,6 +139,37 @@ set `NO_COLOR=1` to disable ANSI colors.
 - Custom Tailwind Merge configuration runs in a separate final phase because TV's merger cache
   is process-global.
 
+## Compound cache
+
+The four `invocation/compound-{primitive,array,object,nested}` rows each measure one warm
+component call and one base slot call. They use the same active condition and must all
+produce `flex px-2` before timing. Only the representation of the compound class changes,
+from a string to a string array, a flat slot object or a nested object with an array.
+The nested case exercises the JSON fallback.
+
+`invocation/compound-retarget` measures one in-place target change, one component call
+and both slot calls. It checks that the class leaves the old slot and reaches the new one.
+Releases that keep applying the class to the original slot show `—` for this row.
+
+`invocation/compound-class-edit` changes only the class on a rule with fixed targets.
+It measures one edit, one component call and both slot calls. The two rows distinguish
+the cost of refreshing classes from the cost of moving a rule.
+
+## Recurring overrides
+
+`invocation/overrides-2` and `invocation/overrides-8` cycle through prebuilt batches of
+five button calls. Each core sees the next override on each batch. Setup applies each
+override twice and checks both results. `invocation/unique-classname-warm-two` warms
+two overrides per core and then measures five unique calls per batch. Each scenario
+uses its own base class to avoid sharing override entries with the other rows.
+
+After `pnpm build`, run `node --expose-gc benchmark/override-retention.mjs` for a
+separate retention check. It applies each new override twice to the same core and
+interleaves a recurring value across cache rotations. The script checks every result
+and reports heap changes from a warmed baseline after garbage collection. Compare
+the trend across checkpoints in fresh processes. These figures include the merge
+engine and Node runtime and have no fixed pass/fail threshold.
+
 ## Multi-parent `extend`
 
 Multi-extend folds parents at **definition time** only. The per-call / invocation path is the
@@ -158,3 +204,67 @@ manifests run the full suite. The result table is visible in the workflow log.
 Pass `--json-out <path>` (or set `BENCHMARK_RESULTS_PATH` in CI) to emit machine-readable results as
 `{timestamp, commit, options, noiseThreshold, versions, variants[], utilities[]}` for cross-run
 comparison.
+
+## Optional interop suite
+
+Run this separately from the two standard suites. It uses the same temporary
+npm cache and published reference packages, without adding an application dependency.
+Use the repository's pinned Node version. Build once before direct Node commands.
+
+```sh
+pnpm build
+node --expose-gc benchmark/run.mjs --suite interop --json-out /tmp/interop.json
+TV_INTEROP_REVERSE=1 node --expose-gc benchmark/run.mjs --suite interop --json-out /tmp/interop-reverse.json
+node --expose-gc benchmark/override-retention.mjs
+node --expose-gc benchmark/override-retention.mjs --lite-cn
+```
+
+This approximates [discussion #321](https://github.com/heroui-inc/tailwind-variants/discussions/321).
+Each task invokes a prebuilt recipe 500 times. The table shows batches per second and
+relative margin of error. JSON stores rates in `results[].hz`, the implementation order, versions and
+bundle sizes in bytes. The timing and quick-mode rules above apply. Compare the current
+default and injected paths against their respective released controls. Compare `lite-cn`
+with `lite-tv` to separate external engine costs from function injection costs.
+
+| Scenario under `interop/` | Batch |
+| --- | --- |
+| `lite-inject-cn` | Six variant axes, five sizes in rotation, no overrides |
+| `stable-override` | One recurring `class` per size |
+| `rotating-overrides` | Eight recurring classes per size, continuing across batches |
+| `500-overrides` | 500 distinct classes, same set on every batch |
+| `repeated-classname` | Fresh props and dynamically constructed `className`, repeating the same 500 texts |
+| `unique-classname` | Fresh props and never-repeated `className` text including during warmup |
+| `slots` | Five parent selections in rotation, three slot reads per selection |
+| `slot-overrides` | Same three reads with a recurring base slot override |
+
+The first four rows reuse prepared props. Compare the two dynamic rows to include the
+same allocation and string construction in both the repeated and SSR cases.
+Two full batches of every row must agree across all builds before timing. Validation and
+timing load distinct module instances to avoid warming the measured caches. Run the heap
+diagnostics in fresh processes. Heap deltas are observations, not timing or pass thresholds.
+
+The size fixtures bundle two consumer exports (`tv`, `cn`) as minified production ESM.
+The timed builds are current and released TV with their own defaults, current and released
+Lite with the external merger, and current Lite with TV's own merger. Three extra fixtures
+measure size and verify outputs only. `mixed` imports TV and the separate cn package,
+`tv-merge` sources cn from TV's merge entry, and `lite-project` uses cn/engine with tables
+compiled from the fixture and a small safelist. The latter estimates a narrow project's
+size. Dynamic and third-party classes outside the fixture can require more groups.
+
+## Merge compatibility
+
+The default utilities suite runs a differential check after timing and includes its
+`parity` counts in JSON. Vitest uses the installed tailwind-merge reference offline.
+The benchmark also uses published cn. The 45 ordered tokens run against each other
+unmodified and with two variant prefixes (6,075 pairs). Unknown differences fail.
+
+- Required agreement covers both merge methods, with separate checks for nested arrays,
+  objects, modifiers, Unicode whitespace, custom spacing, groups and prefixes.
+- TV treats unlabeled non-numeric font values as families and preserves lone numeric
+  zero. The matrix checks the precise alternative outputs and counts differences
+  against cn. A future upstream fix can reduce the counts.
+- Plain font sizes must override earlier leading, as in tailwind-merge 3.7.3.
+  Legacy `bg-gradient-to-*` follows the background color group as in cn 0.5.2.
+- Separate fixtures pin both reference outputs where cn 0.5.2 and tailwind-merge
+  3.7.3 differ on truncation, transform boxes, translation, arbitrary mask angles,
+  and font-relative lengths. TV follows cn on these inputs.

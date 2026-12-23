@@ -90,8 +90,7 @@ tv({
 
 // Case: an excess key on one member of a union element is still rejected.
 type CompoundEntry =
-  | {variant: "flat"; className: string[]}
-  | {variannt: "solid"; className: string[]};
+  {variant: "flat"; className: string[]} | {variannt: "solid"; className: string[]};
 
 declare const unionExcess: CompoundEntry[];
 

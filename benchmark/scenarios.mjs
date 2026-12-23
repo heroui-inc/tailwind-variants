@@ -2,12 +2,15 @@ import {extendTailwindMerge} from "tailwind-merge";
 
 import {scenarioMetadataById} from "./metadata.mjs";
 import {
+  activeProps,
   animatedConfig,
   buttonConfig,
   buttonProps,
   classInputs,
+  compoundClassValues,
   compoundHeavyConfig,
   compoundHeavyProps,
+  compoundSnapshotConfig,
   customButtonConfig,
   customMergeConfig,
   focusableConfig,
@@ -60,6 +63,30 @@ const callUniqueClassNameBatch = (adapter, component, counter) => {
   for (let i = 0; i < buttonProps.length; i++) {
     consume(adapter.invoke(component, {...buttonProps[i], className: `w-[${counter.next++}px]`}));
   }
+};
+
+// A distinct base per scenario keeps the override histories independent.
+const prepareOverrides = (adapter, prefix, count) => {
+  const original = adapter.prepare(buttonConfig)();
+  const component = adapter.prepare({...buttonConfig, base: `${prefix} ${buttonConfig.base}`})();
+  const batches = Array.from({length: count}, (_, i) =>
+    buttonProps.map((props) => ({...props, className: `test-override-${i}`})),
+  );
+
+  for (const [i, input] of buttonProps.entries()) {
+    const core = `${prefix} ${adapter.invoke(original, input)}`;
+
+    assert.equal(adapter.invoke(component, input), core, "Expected an isolated override core");
+    for (const batch of batches) {
+      const props = batch[i];
+      const expected = `${core} ${props.className}`;
+
+      assert.equal(adapter.invoke(component, props), expected);
+      assert.equal(adapter.invoke(component, props), expected);
+    }
+  }
+
+  return {component, batches};
 };
 
 const callMultiExtendBatch = (adapter, component) => {
@@ -357,6 +384,133 @@ export const scenarios = [
       return () => callButtonBatch(adapter, component);
     },
   },
+  ...Object.keys(compoundClassValues).map((kind) => ({
+    ...metadata(`invocation/compound-${kind}`),
+    createTask(adapter) {
+      const component = adapter.createSlots(compoundSnapshotConfig(kind));
+
+      // Check both the cold result and the snapshot before measuring cache hits.
+      for (let i = 0; i < 3; i++) {
+        assert.equal(component(activeProps).base(), "flex px-2");
+      }
+
+      return () => consume(component(activeProps).base());
+    },
+  })),
+  {
+    ...metadata("invocation/compound-retarget"),
+    createTask(adapter) {
+      const component = adapter.createSlots({
+        slots: {title: "heading", icon: "glyph"},
+        compoundSlots: [{slots: ["title"], class: "active"}],
+      });
+      const targets = component.compoundSlots[0].slots;
+      const move = () => {
+        targets[0] = targets[0] === "title" ? "icon" : "title";
+
+        return component();
+      };
+
+      component();
+      const icon = move();
+
+      assert.deepEqual([icon.title(), icon.icon()], ["heading", "glyph active"]);
+      const title = move();
+
+      assert.deepEqual([title.title(), title.icon()], ["heading active", "glyph"]);
+
+      return () => {
+        const slots = move();
+
+        consume(slots.title());
+        consume(slots.icon());
+      };
+    },
+  },
+  {
+    ...metadata("invocation/unique-classname-warm"),
+    createTask(adapter) {
+      // The original outputs have already been checked across implementations.
+      // Verify the extra class keeps these cores out of the original SSR cache.
+      const original = adapter.prepare(buttonConfig)();
+      const component = adapter.prepare({...buttonConfig, base: `group ${buttonConfig.base}`})();
+      const counter = {next: 0};
+
+      for (const props of buttonProps) {
+        const core = adapter.invoke(component, props);
+        const recurring = {...props, className: "shadow-sm"};
+
+        assert.equal(core, `group ${adapter.invoke(original, props)}`);
+        assert.equal(adapter.invoke(component, recurring), `${core} shadow-sm`);
+        assert.equal(adapter.invoke(component, recurring), `${core} shadow-sm`);
+        assert.equal(
+          adapter.invoke(component, {...props, className: "w-[1rem]"}),
+          `${core} w-[1rem]`,
+        );
+      }
+
+      return () => callUniqueClassNameBatch(adapter, component, counter);
+    },
+  },
+  {
+    ...metadata("invocation/compound-class-edit"),
+    createTask(adapter) {
+      const component = adapter.createSlots({
+        slots: {title: "heading", icon: "glyph"},
+        compoundSlots: [{slots: ["title"], class: "active"}],
+      });
+      const rule = component.compoundSlots[0];
+      const edit = () => {
+        rule.class = rule.class === "active" ? "inactive" : "active";
+
+        return component();
+      };
+
+      component();
+      for (const expected of ["heading inactive", "heading active"]) {
+        const slots = edit();
+
+        assert.deepEqual([slots.title(), slots.icon()], [expected, "glyph"]);
+      }
+
+      return () => {
+        const slots = edit();
+
+        consume(slots.title());
+        consume(slots.icon());
+      };
+    },
+  },
+  ...[2, 8].map((count) => ({
+    ...metadata(`invocation/overrides-${count}`),
+    createTask(adapter) {
+      const {component, batches} = prepareOverrides(adapter, `recurring-${count}`, count);
+      let next = 0;
+
+      return () => {
+        for (const props of batches[next]) consume(adapter.invoke(component, props));
+        next = (next + 1) % count;
+      };
+    },
+  })),
+  {
+    ...metadata("invocation/unique-classname-warm-two"),
+    createTask(adapter) {
+      const {component} = prepareOverrides(adapter, "unique-two", 2);
+      const counter = {next: 0};
+
+      for (const props of buttonProps) {
+        const core = adapter.invoke(component, props);
+
+        assert.equal(
+          adapter.invoke(component, {...props, className: "w-[1rem]"}),
+          `${core} w-[1rem]`,
+        );
+      }
+
+      return () => callUniqueClassNameBatch(adapter, component, counter);
+    },
+  },
 ];
 
 const outputsFor = (adapter, options) => {
@@ -429,55 +583,32 @@ export const assertEquivalentOutputs = (adapters) => {
   const cva = adapters.find((adapter) => adapter.id === "cva");
 
   assert(tv, "TV implementation is required.");
+  assert(tv.capabilities.compoundRetarget, "Current TV must refresh compound slot targets.");
   assert(released, "Released TV implementation is required.");
   assert(cva, "CVA implementation is required.");
-  assert.deepEqual(outputsFor(tv), outputsFor(released), "TV and released TV outputs differ.");
-  assert.deepEqual(outputsFor(tv), outputsFor(cva), "TV and CVA outputs differ.");
-  assert.deepEqual(
-    outputsFor(tv, {twMerge: false}),
-    outputsFor(released, {twMerge: false}),
-    "TV and released TV no-merge outputs differ.",
-  );
-  assert.deepEqual(
-    outputsFor(tv, {twMerge: false}),
-    outputsFor(cva, {twMerge: false}),
-    "TV and CVA no-merge outputs differ.",
-  );
-  assert.deepEqual(
-    classNameOutputsFor(tv),
-    classNameOutputsFor(released),
-    "TV and released className outputs differ.",
-  );
-  assert.deepEqual(
-    classNameOutputsFor(tv),
-    classNameOutputsFor(cva),
-    "TV and CVA className outputs differ.",
-  );
-  assert.deepEqual(
-    compoundHeavyOutputsFor(tv),
-    compoundHeavyOutputsFor(released),
-    "TV and released compound-heavy outputs differ.",
-  );
-  assert.deepEqual(
-    compoundHeavyOutputsFor(tv),
-    compoundHeavyOutputsFor(cva),
-    "TV and CVA compound-heavy outputs differ.",
-  );
-  assert.deepEqual(
-    manyCompoundsOutputsFor(tv),
-    manyCompoundsOutputsFor(released),
-    "TV and released many-compound outputs differ.",
-  );
-  assert.deepEqual(
-    manyCompoundsOutputsFor(tv),
-    manyCompoundsOutputsFor(cva),
-    "TV and CVA many-compound outputs differ.",
-  );
-  if (tv.createLite) {
+  // The second sighting admits an override to the cache. Reuse the result
+  // across comparisons so validation warms every implementation equally.
+  const compare = (collect, label) => {
+    const current = collect(tv);
+
+    assert.deepEqual(current, collect(released), `TV and released ${label} outputs differ.`);
+    assert.deepEqual(current, collect(cva), `TV and CVA ${label} outputs differ.`);
+
+    return current;
+  };
+
+  const defaults = compare(outputsFor, "variant");
+
+  compare((adapter) => outputsFor(adapter, {twMerge: false}), "no-merge");
+  compare(classNameOutputsFor, "className");
+  compare(compoundHeavyOutputsFor, "compound-heavy");
+  compare(manyCompoundsOutputsFor, "many-compound");
+  for (const adapter of [tv, released]) {
+    if (!adapter.createLite) continue;
     assert.deepEqual(
-      buttonProps.map((props) => tv.invoke(tv.createLite(buttonConfig), props)),
-      outputsFor(tv),
-      "TV lite + injected twMerge outputs differ from the default entry.",
+      buttonProps.map((props) => adapter.invoke(adapter.createLite(buttonConfig), props)),
+      defaults,
+      `${adapter.id} lite + injected twMerge outputs differ from the default entry.`,
     );
   }
   assert.deepEqual(slotOutputsFor(tv), slotOutputsFor(released), "TV slots outputs differ.");

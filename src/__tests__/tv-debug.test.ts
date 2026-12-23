@@ -305,6 +305,91 @@ describe("slots", () => {
     expect(text).toContain("size-3");
   });
 
+  test("uses the captured parent variants when tracing a held slot override", async () => {
+    const {tv: browserTV} = await loadBrowser();
+    const card = createCard(browserTV);
+    const props: {size: "sm" | "lg"} = {size: "sm"};
+    const held = card(props);
+
+    props.size = "lg";
+    spies.log.mockClear();
+    expect(held.title({bordered: true})).toBe("font-medium text-sm opacity-80");
+    expect(rowsOf(spies).get("props")).toEqual({size: "sm", bordered: true});
+    expect(rowsOf(spies).get("variants")).toEqual({size: "text-sm"});
+  });
+
+  test("traces inherited parent variants consumed by the resolver", async () => {
+    const {tv: browserTV} = await loadBrowser();
+    const card = createCard(browserTV);
+    const held = card(Object.create({size: "lg"}));
+
+    expect(held.title()).toBe("font-medium text-lg");
+    expect(rowsOf(spies).get("props")).toEqual({size: "lg"});
+    spies.log.mockClear();
+    expect(held.title({bordered: true})).toBe("font-medium text-lg");
+    expect(rowsOf(spies).get("variants")).toEqual({size: "text-lg"});
+  });
+
+  test("wraps prototype-named slots and reports only their own classes", async () => {
+    const {tv: browserTV} = await loadBrowser();
+    const menu = browserTV(
+      {
+        slots: {icon: "glyph", ["__proto__"]: "item"},
+        variants: {size: {sm: {icon: "size-3"}}},
+        compoundVariants: [{size: "sm", class: {icon: "accent"}}],
+      },
+      {debug: true},
+    );
+    const slots = menu({size: "sm"});
+
+    expect(Object.getPrototypeOf(slots)).toBe(Object.prototype);
+    expect(Object.hasOwn(slots, "__proto__")).toBe(true);
+    expect(headers(spies)).toContain("slot · __proto__  ✓ no overrides");
+    spies.log.mockClear();
+    expect(slots.__proto__({className: "extra"})).toBe("item extra");
+    expect(rowsOf(spies).has("compounds")).toBe(false);
+    expect(rowsOf(spies).has("variants")).toBe(false);
+  });
+
+  test("traces live defaults only when the slot result uses them", async () => {
+    const {tv: browserTV} = await loadBrowser();
+    const card = createCard(browserTV);
+    const cold = card({size: "sm"});
+    const shared = card({size: "sm"});
+
+    card.defaultVariants.size = "lg";
+    spies.log.mockClear();
+    expect(cold.title({bordered: true})).toBe("font-medium text-sm opacity-80");
+    expect(rowsOf(spies).get("variants")).toEqual({size: "text-sm"});
+    spies.log.mockClear();
+    expect(shared.title({bordered: true})).toBe("font-medium text-lg");
+    expect(rowsOf(spies).get("variants")).toEqual({size: "text-lg"});
+    expect(rowsOf(spies).get("props")).toEqual({size: "lg", bordered: true});
+  });
+
+  test("traces the original core for class overrides and live targets for variant overrides", async () => {
+    const {tv: browserTV} = await loadBrowser();
+    const card = createCard(browserTV);
+
+    card();
+    const held = card();
+
+    card.compoundSlots[0].slots.pop();
+    const moved = card();
+
+    spies.log.mockClear();
+    expect(moved.icon({class: "extra"})).toBe("size-3 extra");
+    expect(rowsOf(spies).has("compounds")).toBe(false);
+
+    spies.log.mockClear();
+    expect(held.icon({className: "extra"})).toBe("size-3 opacity-80 extra");
+    expect(rowsOf(spies).get("compounds")).toEqual(["opacity-80"]);
+
+    spies.log.mockClear();
+    expect(held.icon({size: "sm"})).toBe("size-3");
+    expect(rowsOf(spies).has("compounds")).toBe(false);
+  });
+
   test("slot results are unchanged by the debug wrapper", async () => {
     const {tv: browserTV} = await loadBrowser();
     const debugged = createCard(browserTV);

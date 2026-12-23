@@ -1,6 +1,6 @@
 /*
  * Engine types, vendored from shadcn-ui/cn (MIT), based on cn@0.2.5;
- * unchanged in substance through cn@0.5.0.
+ * unchanged in substance through cn@0.5.2.
  * Optional fields carry `| undefined` for this repo's `exactOptionalPropertyTypes`.
  *
  * @see https://github.com/shadcn-ui/cn
@@ -80,14 +80,7 @@ export type ClassNameArray = readonly ClassNameValue[];
 
 /** clsx argument shape (adds numbers and object syntax) */
 export type ClassValue =
-  | ClassArray
-  | ClassDictionary
-  | string
-  | number
-  | bigint
-  | null
-  | boolean
-  | undefined;
+  ClassArray | ClassDictionary | string | number | bigint | null | boolean | undefined;
 export type ClassArray = ClassValue[];
 export interface ClassDictionary {
   // matches clsx's Record<string, any> for drop-in type parity

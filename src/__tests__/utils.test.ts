@@ -1,6 +1,17 @@
 import {describe, expect, test} from "vitest";
 
-import {falsyToString} from "../utils";
+import {falsyToString, joinObjects} from "../utils";
+
+test("joinObjects preserves the target and treats prototype names as own keys", () => {
+  const target = {icon: "one"};
+  const joined = joinObjects(target, {icon: "two", constructor: "label", ["__proto__"]: "own"});
+
+  expect(joined).toBe(target);
+  expect(joined.icon).toBe("one two");
+  expect(joined.constructor).toBe("label");
+  expect(joined.__proto__).toBe("own");
+  expect(Object.getPrototypeOf(joined)).toBe(Object.prototype);
+});
 
 describe("falsyToString", () => {
   test("returns a string when given a boolean", () => {

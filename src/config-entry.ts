@@ -47,6 +47,7 @@ export type {
   ConfigExtension,
   DefaultClassGroupIds,
   DefaultThemeGroupIds,
+  NoInfer,
   ThemeGetter,
   ThemeObject,
 } from "./internal/compile-config/types.js";
@@ -57,6 +58,7 @@ export type {
   ClassNameArray,
   ClassNameValue,
   CnFunction,
+  Engine,
 } from "./internal/merge-engine/types.js";
 export type * from "./types.js";
 

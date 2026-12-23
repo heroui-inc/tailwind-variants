@@ -1,6 +1,7 @@
 import {Bench, calibrateTimerOverhead, hrtimeNowTimestampProvider} from "tinybench";
 
 import {createAdapter, createUtilityAdapter, loadImplementations} from "./harness.mjs";
+import {checkMergeParity} from "./merge-parity.mjs";
 import {scenarioMetadataById} from "./metadata.mjs";
 import {
   assertEquivalentOutputs,
@@ -21,6 +22,8 @@ import os from "node:os";
 import path from "node:path";
 
 const noiseThreshold = 5;
+const deltaNote =
+  "Deltas compare throughput (ops/s). Positive values mean more operations per second.";
 const compactNumber = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumFractionDigits: 2,
@@ -83,10 +86,8 @@ Options:
                     is reported, so one noisy window cannot dominate.
   --json-out <path> Write machine-readable results to a JSON file (also read
                     from BENCHMARK_RESULTS_PATH in CI).
-  --suite <name>    Run only "variants" or "utilities" in this process. Without
-                    it, each suite runs in its own child process so the
-                    utilities rows are not measured on a heap the variants
-                    suite already churned.
+  --suite <name>    Run "variants", "utilities" or the opt-in "interop" suite.
+                    By default, run variants and utilities in separate processes.
   --help            Show this help.`;
 
 const parseRunArgs = (argv) => {
@@ -138,9 +139,12 @@ const parseRunArgs = (argv) => {
   if (
     options.suite !== undefined &&
     options.suite !== "variants" &&
-    options.suite !== "utilities"
+    options.suite !== "utilities" &&
+    options.suite !== "interop"
   ) {
-    throw new RangeError(`--suite must be "variants" or "utilities", received ${options.suite}.`);
+    throw new RangeError(
+      `--suite must be "variants", "utilities" or "interop", received ${options.suite}.`,
+    );
   }
 
   return options;
@@ -412,6 +416,7 @@ const runVariantsSuite = async (implementations, options) => {
       `${color(`${summary.regressed} regressed`, colors.red)} · ` +
       `${color(`${summary.noise} within noise`, colors.yellow)}\n`,
   );
+  console.log(deltaNote);
   console.log(renderBoxTable(rows, {styles: deltaStyles, boldHeaders: true, color}));
   console.log(
     `${color("tv current", colors.cyan)} · ` +
@@ -463,6 +468,7 @@ const runUtilitiesSuite = async (implementations, options) => {
       `${color(`${summary.regressed} regressed`, colors.red)} · ` +
       `${color(`${summary.noise} within noise`, colors.yellow)}\n`,
   );
+  console.log(deltaNote);
   console.log(renderBoxTable(rows, {styles: deltaStyles, boldHeaders: true, color}));
   console.log(
     `${color("tv current", colors.cyan)} · ` +
@@ -505,7 +511,7 @@ const RESULTS_FILE_ENV = "TAILWIND_VARIANTS_BENCHMARK_RESULTS_FILE";
 
 const writeResultsJson = (
   filePath,
-  {variantResults, utilityResults, variants, utilities, options},
+  {variantResults, utilityResults, variants, utilities, options, parity},
   {silent = false} = {},
 ) => {
   const version = (list, id) => list.find((implementation) => implementation.id === id)?.version;
@@ -520,6 +526,7 @@ const writeResultsJson = (
       rounds: options.rounds,
     },
     noiseThreshold,
+    parity,
     versions: {
       tv: version(variants, "tv"),
       released: version(variants, "released"),
@@ -554,6 +561,12 @@ const runBenchmarks = async (rawOptions = {}) => {
     ...rawOptions,
   };
   const jsonPath = options.jsonOut ?? process.env.BENCHMARK_RESULTS_PATH;
+
+  if (options.suite === "interop") {
+    const {runInterop} = await import("./interop.mjs");
+
+    return runInterop(options, jsonPath, {measure: runScenarioGroup, formatOps, formatDelta});
+  }
 
   if (options.suite === undefined) {
     const tempDir = mkdtempSync(path.join(os.tmpdir(), "tailwind-variants-benchmark-"));
@@ -593,6 +606,7 @@ const runBenchmarks = async (rawOptions = {}) => {
         ...results.variants,
         variants: results.variants.variants,
         utilities: results.utilities.utilities,
+        parity: results.utilities.parity,
         versions: {...results.variants.versions, ...results.utilities.versions},
       };
 
@@ -617,7 +631,18 @@ const runBenchmarks = async (rawOptions = {}) => {
     utilityResults = await runUtilitiesSuite(utilities, options);
   }
 
-  const payload = {variantResults, utilityResults, variants, utilities, options};
+  // Run the differential corpus after timing so it cannot warm the argument caches.
+  const parity =
+    options.suite === "utilities"
+      ? checkMergeParity(
+          utilities.find((item) => item.id === "tv").module,
+          utilities.find((item) => item.id === "cn").module,
+        )
+      : undefined;
+
+  if (parity) console.log("Merge parity", parity);
+
+  const payload = {variantResults, utilityResults, variants, utilities, options, parity};
   const resultsFile = process.env[RESULTS_FILE_ENV];
 
   if (resultsFile) writeResultsJson(resultsFile, payload, {silent: true});

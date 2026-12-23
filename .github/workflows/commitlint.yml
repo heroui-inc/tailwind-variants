@@ -18,13 +18,9 @@ jobs:
         uses: ./.github/actions/install
 
       - name: Run Commitlint
-        id: run_commitlint
-        uses: wagoid/commitlint-github-action@v6
-        with:
-          configFile: .config/commitlint.config.ts
         env:
-          NODE_PATH: ${{ github.workspace }}/node_modules
-
-      - name: Show Outputs
-        if: ${{ always() }}
-        run: echo ${{ toJSON(steps.run_commitlint.outputs.results) }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          pnpm exec commitlint --config .config/commitlint.config.ts \
+            --from "$BASE_SHA" --to "$HEAD_SHA" --verbose

@@ -151,6 +151,7 @@ export const getDefaultConfig = () => {
     ] as const;
   const scaleSizingInline = () =>
     [
+      themeContainer,
       isFraction,
       "screen",
       "full",
@@ -325,8 +326,7 @@ export const getDefaultConfig = () => {
        * @see https://tailwindcss.com/docs/columns
        */
       columns: [
-        {columns: [isNumber, isArbitraryValue, isArbitraryVariable, themeContainer]},
-        "columns-auto",
+        {columns: [isNumber, "auto", isArbitraryValue, isArbitraryVariable, themeContainer]},
       ],
       /**
        * Break After
@@ -849,23 +849,17 @@ export const getDefaultConfig = () => {
        * Inline Size
        * @see https://tailwindcss.com/docs/width
        */
-      "inline-size": [{inline: ["auto", ...scaleSizingInline()]}, {inline: [themeContainer]}],
+      "inline-size": [{inline: ["auto", ...scaleSizingInline()]}],
       /**
        * Min-Inline Size
        * @see https://tailwindcss.com/docs/min-width
        */
-      "min-inline-size": [
-        {"min-inline": ["auto", ...scaleSizingInline()]},
-        {"min-inline": [themeContainer]},
-      ],
+      "min-inline-size": [{"min-inline": ["auto", ...scaleSizingInline()]}],
       /**
        * Max-Inline Size
        * @see https://tailwindcss.com/docs/max-width
        */
-      "max-inline-size": [
-        {"max-inline": ["none", ...scaleSizingInline()]},
-        {"max-inline": [themeContainer]},
-      ],
+      "max-inline-size": [{"max-inline": ["none", ...scaleSizingInline()]}],
       /**
        * Block Size
        * @see https://tailwindcss.com/docs/height
@@ -933,7 +927,7 @@ export const getDefaultConfig = () => {
        * Max-Height
        * @see https://tailwindcss.com/docs/max-height
        */
-      "max-h": [{"max-h": ["screen", "lh", ...scaleSizing()]}, "max-h-none"],
+      "max-h": [{"max-h": ["screen", "lh", "none", ...scaleSizing()]}],
 
       // ------------------
       // --- Typography ---
@@ -1220,7 +1214,7 @@ export const getDefaultConfig = () => {
        */
       "bg-size": [{bg: scaleBgSize()}],
       /**
-       * Background Image
+       * Background Image (legacy bg-gradient-to-* falls through to bg-color per cn#165)
        * @see https://tailwindcss.com/docs/background-image
        */
       "bg-image": [
@@ -1235,15 +1229,12 @@ export const getDefaultConfig = () => {
                 isArbitraryValue,
               ],
               radial: ["", isArbitraryVariable, isArbitraryValue],
-              conic: [isInteger, isArbitraryVariable, isArbitraryValue],
+              conic: ["", isInteger, isArbitraryVariable, isArbitraryValue],
             },
             isArbitraryVariableImage,
             isArbitraryImage,
           ],
         },
-        // Tailwind v3 direction names and the bare conic utility (cn#74).
-        {"bg-gradient-to": ["t", "tr", "r", "br", "b", "bl", "l", "tl"]},
-        "bg-conic",
       ],
       /**
        * Background Color

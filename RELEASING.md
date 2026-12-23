@@ -29,11 +29,17 @@ You can also trigger the release workflow manually from GitHub:
 2. Click "Run workflow"
 3. This will publish the current version to npm
 
+Enable "Dry run" to build and pack the package without publishing it to npm.
+
 ## Prerequisites
 
 - You must have push access to the repository
-- The repository must have the `NPM_TOKEN` secret configured
+- npm trusted publishing must be configured for this repository on npmjs.com, with the Release workflow and the `npm-publish` environment as the trusted publisher. No npm token is needed.
 - Conventional commits are recommended for better changelog generation
+
+## Publishing
+
+The Release workflow publishes to npm with OIDC trusted publishing. It runs in the `npm-publish` environment with `id-token: write`, installs npm 12, packs the built package, and publishes the tarball with `npm publish`.
 
 ## Version Bump Guidelines
 
@@ -46,6 +52,6 @@ You can also trigger the release workflow manually from GitHub:
 If the release fails:
 
 1. Check GitHub Actions logs
-2. Ensure NPM_TOKEN is valid
+2. Check that the trusted publisher on npmjs.com matches this repository, the Release workflow file, and the `npm-publish` environment
 3. Verify you have proper permissions
 4. Make sure all tests pass before releasing

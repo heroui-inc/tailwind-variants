@@ -4,6 +4,7 @@ import type {CnOptions, CnReturn, TVLite} from "./types.js";
 
 import {defineVariants} from "./define-variants.js";
 import {defaultConfig as runtimeDefaultConfig} from "./internal/default-config.js";
+import {createFunctionAdapter, joinParts} from "./internal/join-adapter.js";
 import {getTailwindVariants} from "./internal/tv.js";
 import {cx, normalizeClassString} from "./utils.js";
 
@@ -11,15 +12,8 @@ export type {TVConfig, TVLiteConfig, TWMConfig, TWMergeConfig, TwMergeFn} from "
 export type * from "./types.js";
 
 // After `cx`, tokens are space-separated; a single token has nothing to conflict.
-const canSkipMerge = (joined: string): boolean => !joined || joined.indexOf(" ") === -1;
-
-const applyMerge = (joined: string, config?: TVLiteConfig): string => {
-  if (typeof config?.twMerge === "function" && !canSkipMerge(joined)) {
-    return config.twMerge(joined);
-  }
-
-  return joined;
-};
+const applyMerge = (joined: string, merge: TwMergeFn): string =>
+  joined.includes(" ") ? merge(joined) : joined;
 
 /**
  * Joins class names with `cx`; the returned function applies an injected
@@ -28,43 +22,29 @@ const applyMerge = (joined: string, config?: TVLiteConfig): string => {
 export const cn = <T extends CnOptions>(
   ...classnames: T
 ): ((config?: TVLiteConfig) => CnReturn) => {
-  return (config?: TVLiteConfig) => applyMerge(cx(classnames), config);
+  return (config) => {
+    const joined = cx(classnames);
+
+    return typeof config?.twMerge === "function" && joined.includes(" ")
+      ? config.twMerge(joined)
+      : joined;
+  };
 };
 
 /** @internal */
 export const cnAdapter = cn;
 
-// Join the gathered class strings the way `cx` would (single normalization pass).
-const joinParts = (list: readonly string[], count: number): string => {
-  if (count === 0) return "";
-
-  let joined = list[0]!;
-
-  for (let i = 1; i < count; i++) joined += " " + list[i];
-
-  return normalizeClassString(joined);
-};
-
-// Join only: no merge function was injected.
 const joinAdapter: MergeAdapter = {
-  parts: joinParts,
-  override: (core, classValue, classNameValue) =>
-    cx(core, classValue as any, classNameValue as any),
+  parts: (list, count) => normalizeClassString(joinParts(list, count)),
+  override: cx as MergeAdapter["override"],
 };
 
 // Join, then hand multi-token strings to the injected merge function.
-const createFunctionAdapter = (merge: TwMergeFn): MergeAdapter => {
-  const apply = (joined: string): string => (canSkipMerge(joined) ? joined : merge(joined));
-
-  return {
-    parts: (list, count) => apply(joinParts(list, count)),
-    override: (core, classValue, classNameValue) =>
-      apply(cx(core, classValue as any, classNameValue as any)),
-  };
+const createMergeAdapter: MergeAdapterFactory = ({twMerge}) => {
+  return typeof twMerge === "function"
+    ? createFunctionAdapter(joinAdapter.parts, (joined) => applyMerge(joined, twMerge))
+    : joinAdapter;
 };
-
-const createMergeAdapter: MergeAdapterFactory = (config) =>
-  typeof config.twMerge === "function" ? createFunctionAdapter(config.twMerge) : joinAdapter;
 
 const runtime = getTailwindVariants(createMergeAdapter);
 
@@ -85,17 +65,9 @@ export const createTV = runtime.createTV as (config?: TVLiteConfig) => TVLite;
 export const createCN = (
   config?: TVLiteConfig,
 ): (<T extends CnOptions>(...classnames: T) => CnReturn) => {
-  const merge = typeof config?.twMerge === "function" ? config.twMerge : undefined;
+  const merge = config?.twMerge;
 
-  if (!merge) return cx;
-
-  return <T extends CnOptions>(...classnames: T): CnReturn => {
-    const joined = cx(classnames);
-
-    if (canSkipMerge(joined)) return joined;
-
-    return merge(joined);
-  };
+  return typeof merge === "function" ? (...classnames) => applyMerge(cx(classnames), merge) : cx;
 };
 
 /** @internal */

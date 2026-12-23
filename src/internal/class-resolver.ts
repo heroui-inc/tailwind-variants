@@ -1,7 +1,6 @@
 import type {
   AnyRecord,
-  CompiledCompoundSlot,
-  CompiledCompoundVariant,
+  CompiledCompound,
   CompiledVariant,
   MergeAdapter,
   NormalizedOption,
@@ -26,12 +25,14 @@ import {
 } from "./cache.js";
 import {
   compileResolvedOptions,
+  indexCompoundSlotsBySlot,
   invalidateCompoundClasses,
   normalizeClassValue,
   normalizeCompoundClasses,
   normalizeCompoundSlotClasses,
   normalizeVariantOption,
 } from "./resolve-options.js";
+import {setOwn} from "./set-own.js";
 
 const EMPTY_ARRAY: never[] = [];
 
@@ -45,7 +46,7 @@ export const getCompleteProps = (
   props?: AnyRecord,
   slotProps?: AnyRecord,
 ): AnyRecord => {
-  const result: AnyRecord = {};
+  const result: AnyRecord = Object.create(null);
 
   for (const key in defaultVariants) {
     result[key] = defaultVariants[key];
@@ -181,7 +182,7 @@ export const pushCompoundClassForSlot = (result: any[], slotKey: string, classVa
     if (slotKey === "base") result.push(classValue);
   } else if (Array.isArray(classValue)) {
     if (slotKey === "base") result.push(...classValue);
-  } else if (classValue && typeof classValue === "object" && classValue[slotKey]) {
+  } else if (classValue && typeof classValue === "object" && Object.hasOwn(classValue, slotKey)) {
     result.push(classValue[slotKey]);
   }
 };
@@ -235,22 +236,23 @@ export const pushVariantClassesBySlot = (
   return count;
 };
 
-const pushCompoundVariantClasses = (
+// Flat recipes and compoundSlots both resolve a single class string per rule.
+const pushCompoundClasses = (
   list: string[],
   count: number,
-  compoundVariants: CompiledCompoundVariant[],
+  compounds: CompiledCompound[],
   defaultVariants: AnyRecord,
   props?: AnyRecord,
+  slotProps?: AnyRecord,
 ): number => {
-  for (let i = 0; i < compoundVariants.length; i++) {
-    const compoundVariant = compoundVariants[i];
-    let classes = compoundVariant.classes;
+  for (let i = 0; i < compounds.length; i++) {
+    const compound = compounds[i];
+    let classes = compound.classes;
 
     if (classes === "") continue;
-    if (!matchesConditions(compoundVariant, defaultVariants, props)) continue;
+    if (!matchesConditions(compound, defaultVariants, props, slotProps)) continue;
     // Normalized on first match only, so unused compounds cost nothing.
-    if (classes === null)
-      classes = compoundVariant.classes = normalizeCompoundClasses(compoundVariant.source);
+    if (classes === null) classes = compound.classes = normalizeCompoundClasses(compound.source);
     if (classes) list[count++] = classes;
   }
 
@@ -261,7 +263,7 @@ const pushCompoundVariantClassesBySlot = (
   list: string[],
   count: number,
   slotKey: string,
-  compoundVariants: CompiledCompoundVariant[],
+  compoundVariants: CompiledCompound[],
   defaultVariants: AnyRecord,
   props?: AnyRecord,
   slotProps?: AnyRecord,
@@ -287,28 +289,6 @@ const pushCompoundVariantClassesBySlot = (
   return count;
 };
 
-const pushCompoundSlotClasses = (
-  list: string[],
-  count: number,
-  compoundSlotsForKey: CompiledCompoundSlot[],
-  defaultVariants: AnyRecord,
-  props?: AnyRecord,
-  slotProps?: AnyRecord,
-): number => {
-  for (let i = 0; i < compoundSlotsForKey.length; i++) {
-    const compoundSlot = compoundSlotsForKey[i];
-    let classes = compoundSlot.classes;
-
-    if (classes === "") continue;
-    if (!matchesConditions(compoundSlot, defaultVariants, props, slotProps)) continue;
-    if (classes === null)
-      classes = compoundSlot.classes = normalizeCompoundClasses(compoundSlot.source);
-    if (classes) list[count++] = classes;
-  }
-
-  return count;
-};
-
 // How an invocation relates to the recipe's defaults.
 const DYNAMIC = 0;
 const STATIC = 1;
@@ -321,8 +301,8 @@ type PropsKind = typeof DYNAMIC | typeof STATIC | typeof STATIC_WITH_OVERRIDE;
 type ConditionKeys = Record<string, 1>;
 
 const collectConditionKeys = (
-  compoundVariants: CompiledCompoundVariant[],
-  compoundSlots: CompiledCompoundSlot[],
+  compoundVariants: CompiledCompound[],
+  compoundSlots: CompiledCompound[],
 ): ConditionKeys => {
   const conditions: ConditionKeys = Object.create(null);
 
@@ -509,7 +489,7 @@ const createVariantResolver = (
   const {base, defaultVariants, deferredError, variantKeys, variants} = resolved;
   let compiledCompoundVariants = resolved.compiledCompoundVariants;
   let compiledVariants = resolved.compiledVariants;
-  let compiledCompoundSlots: CompiledCompoundSlot[] = EMPTY_ARRAY;
+  let compiledCompoundSlots: CompiledCompound[] = EMPTY_ARRAY;
   let baseClasses = "";
   let hasCompounds = false;
   let conditionKeys: ConditionKeys | null = null;
@@ -548,13 +528,7 @@ const createVariantResolver = (
     if (baseClasses) list[count++] = baseClasses;
     count = pushVariantClasses(list, count, compiledVariants!, defaultVariants, props);
     if (compiledCompoundVariants!.length > 0) {
-      count = pushCompoundVariantClasses(
-        list,
-        count,
-        compiledCompoundVariants!,
-        defaultVariants,
-        props,
-      );
+      count = pushCompoundClasses(list, count, compiledCompoundVariants!, defaultVariants, props);
     }
 
     return merge.parts(list, count);
@@ -575,9 +549,7 @@ const createVariantResolver = (
 
     if (state === COMPOUNDS_UNSAFE) return false;
 
-    // The edit may change the condition keys, so the cache key set goes too.
-    conditionKeys = null;
-    propKeys = null;
+    // Rule identities and condition keys are fixed at compilation.
     cache = null;
     staticCore = null;
 
@@ -657,12 +629,20 @@ const createVariantResolver = (
 type SlotsResult = Record<string, (slotProps?: AnyRecord) => string>;
 type SlotComputer = (propsRef?: AnyRecord, slotProps?: AnyRecord) => string;
 
+export const hasVariantOverride = (slotProps: AnyRecord): boolean => {
+  for (const key in slotProps) {
+    if (key !== "class" && key !== "className" && slotProps[key] !== undefined) return true;
+  }
+
+  return false;
+};
+
 const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): RuntimeComponent => {
   const {defaultVariants, deferredError, slots, variantKeys, variants: variantMap} = resolved;
 
   let variants: CompiledVariant[] | null = null;
-  let compoundVariants: CompiledCompoundVariant[] | null = null;
-  let compoundSlots: CompiledCompoundSlot[] | null = null;
+  let compoundVariants: CompiledCompound[] | null = null;
+  let compoundSlots: CompiledCompound[] | null = null;
   let keys: string[] | null = null;
   let slotComputers: SlotComputer[] | null = null;
   let hasCompounds = false;
@@ -682,20 +662,11 @@ const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
   const ensureCompiled = () => {
     if (keys !== null) return;
 
-    if (
-      resolved.compiledVariants === null ||
-      resolved.compiledCompoundVariants === null ||
-      resolved.compiledCompoundSlots === null ||
-      resolved.compiledCompoundSlotsBySlot === null ||
-      resolved.slotKeys === null
-    ) {
-      compileResolvedOptions(resolved);
-    }
+    compileResolvedOptions(resolved);
 
     variants = resolved.compiledVariants!;
     compoundVariants = resolved.compiledCompoundVariants!;
     compoundSlots = resolved.compiledCompoundSlots!;
-    const compoundSlotsBySlot = resolved.compiledCompoundSlotsBySlot!;
     keys = resolved.slotKeys!;
     hasCompounds = compoundVariants.length > 0 || compoundSlots.length > 0;
     mergeOverride = createLazyOverrideMerge(merge);
@@ -705,7 +676,6 @@ const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
 
     for (let i = 0; i < keys.length; i++) {
       const slotKey = keys[i];
-      const compoundSlotsForKey = compoundSlotsBySlot[slotKey] ?? EMPTY_ARRAY;
       // The slot's own classes are read live (in-place slot edits stay
       // visible), but keep their normalized identity while unchanged.
       let slotSource: unknown = undefined;
@@ -742,10 +712,10 @@ const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
             propsRef,
             slotProps,
           );
-          count = pushCompoundSlotClasses(
+          count = pushCompoundClasses(
             list,
             count,
-            compoundSlotsForKey,
+            resolved.compiledCompoundSlotsBySlot![slotKey] ?? EMPTY_ARRAY,
             defaultVariants,
             propsRef,
             slotProps,
@@ -767,29 +737,18 @@ const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
     // Parent prop values for this result instance (a copy, not the caller's object).
     const values = snapshotProps(props, getPropKeys());
 
+    resolved.debugSlotProps?.set(result, values);
     for (let i = 0; i < slotKeys.length; i++) {
       const compute = computers[i];
       const core = compute(values, undefined);
 
-      result[slotKeys[i]] = (slotProps) => {
+      setOwn(result, slotKeys[i], (slotProps?: AnyRecord) => {
         if (slotProps == null) return core;
 
-        let hasVariantOverride = false;
-
-        for (const key in slotProps) {
-          if (key === "class" || key === "className") continue;
-          if (slotProps[key] !== undefined) {
-            hasVariantOverride = true;
-            break;
-          }
-        }
-
-        if (!hasVariantOverride) {
-          return overrideMerge(core, slotProps);
-        }
+        if (!hasVariantOverride(slotProps)) return overrideMerge(core, slotProps);
 
         return overrideMerge(compute(values, slotProps), slotProps);
-      };
+      });
     }
 
     return result;
@@ -801,12 +760,18 @@ const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
     if (state === COMPOUNDS_UNCHANGED) return true;
 
     invalidateCompoundClasses(compoundVariants!, compoundSlots!);
+    // The first snapshot follows a cold call. Targets can already have moved,
+    // and unsafe metadata can keep changing while caching is disabled.
+    if (compoundSlots!.length) {
+      resolved.compiledCompoundSlotsBySlot = indexCompoundSlotsBySlot(
+        compoundSlots!,
+        resolved.compiledCompoundSlotsBySlot,
+      );
+    }
 
     if (state === COMPOUNDS_UNSAFE) return false;
 
-    // The edit may change the condition keys, so the cache key set goes too.
-    conditionKeys = null;
-    propKeys = null;
+    // Rule identities and condition keys are fixed at compilation.
     parentCache = null;
     staticResult = null;
 

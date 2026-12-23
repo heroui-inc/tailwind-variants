@@ -1,3 +1,5 @@
+import {compoundClassValues} from "./workloads.mjs";
+
 const scenarioMetadata = [
   {
     id: "construction/no-slots",
@@ -172,6 +174,49 @@ const scenarioMetadata = [
     category: "invocation",
     name: "Invoke + custom config",
     description: "TV-only variant matrix using custom spacing and font-size groups.",
+    implementations: ["tv"],
+  },
+  ...Object.keys(compoundClassValues).map((kind) => ({
+    id: `invocation/compound-${kind}`,
+    category: "invocation",
+    name: `Compound class (${kind})`,
+    description: `One warm component call and one base slot call (compound class: ${kind}).`,
+    implementations: ["tv"],
+  })),
+  {
+    id: "invocation/compound-retarget",
+    category: "invocation",
+    name: "Move compound slot",
+    description: "Move one rule between two slots and resolve both slots on every call.",
+    implementations: ["tv"],
+    requiresCapabilities: ["compoundRetarget"],
+  },
+  {
+    id: "invocation/unique-classname-warm",
+    category: "invocation",
+    name: "Invoke SSR (warm override cache)",
+    description: "Five unique className calls after one recurring override per core.",
+    implementations: ["tv", "cva"],
+  },
+  {
+    id: "invocation/compound-class-edit",
+    category: "invocation",
+    name: "Edit compound class",
+    description: "Change a class with fixed targets, invoke the component and read both slots.",
+    implementations: ["tv"],
+  },
+  ...[2, 8].map((count) => ({
+    id: `invocation/overrides-${count}`,
+    category: "invocation",
+    name: `Alternate ${count} overrides`,
+    description: `Five calls rotating through ${count} recurring overrides per core.`,
+    implementations: ["tv"],
+  })),
+  {
+    id: "invocation/unique-classname-warm-two",
+    category: "invocation",
+    name: "Invoke SSR (two warm overrides)",
+    description: "Five unique className calls after two recurring overrides per core.",
     implementations: ["tv"],
   },
 ];
