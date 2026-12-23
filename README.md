@@ -138,8 +138,9 @@ Known limits:
 - `twMerge` takes strings and nested arrays. Object syntax belongs to `cn` and `clsx`.
 - Pick one engine per app. Alias everything here, or use the lite entry with the merger you
   already ship.
-- `TWMergeConfig` is the plain `{ extend, override, prefix, cacheSize }` shape. It is not
-  generic over class-group ids.
+- The built-in tables follow [cn 0.5.2](https://github.com/shadcn-ui/cn/releases/tag/cn%400.5.2).
+  Use `bg-linear-to-*` for gradient directions. Legacy `bg-gradient-to-*` classes conflict
+  with background colors.
 
 ### Custom configuration
 
@@ -163,6 +164,23 @@ const twMergeConfig = {
 tv({ base: "elevation-low", variants: { raised: { true: "elevation-high" } } }, { twMergeConfig });
 createTV({ twMergeConfig });
 extendTailwindMerge(twMergeConfig)("elevation-low elevation-high"); // => "elevation-high"
+```
+
+`createTwMerge()` and `extendTailwindMerge()` reuse the default merger without a config.
+Both accept arbitrary group names by default. Supply custom class and theme group IDs
+to check an extension against those IDs and the built-in groups.
+
+```ts
+import { createTwMerge } from "tailwind-variants/config";
+
+const merge = createTwMerge<"heading", "brand">({
+  extend: {
+    theme: { brand: ["hero"] },
+    classGroups: { heading: ["h1", "h2"] },
+    conflictingClassGroups: { heading: ["font-size"] },
+  },
+});
+merge("text-sm h1 h2"); // => "h2"
 ```
 
 Each config compiles to its own tables once. Engines are cached by identity and by structure,

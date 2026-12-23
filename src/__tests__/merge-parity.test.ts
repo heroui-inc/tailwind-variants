@@ -33,9 +33,14 @@ const defaultCases = [
   "rounded rounded-lg",
 ] as const;
 
-describe("parity with tailwind-merge 3.6.0 (default config; the unlabeled font rule is the recorded exception)", () => {
+describe("parity with the installed tailwind-merge default config", () => {
   test.each(defaultCases)("mergeString %#: %s", (input) => {
     expect(createTwMerge({})(input)).toBe(twMerge(input));
+  });
+
+  test("omitting the config reuses the default merger", () => {
+    expect(createTwMerge()).toBe(defaultTwMerge);
+    expect(createTwMerge(undefined)).toBe(defaultTwMerge);
   });
 
   test("cn matches twMerge for multi-arg joins", () => {
@@ -678,11 +683,8 @@ describe("animate group parity (shadcn-ui/cn#147)", () => {
 });
 
 /*
- * Grammar gaps filled from shadcn-ui/cn#74 (cn@0.2.6): containment flags that
- * compose, Tailwind v3 gradient directions, and v4 utilities tailwind-merge
- * 3.6.0 does not know. These are recorded additions over tailwind-merge, so
- * they are pinned as text. (#74's open-ended animation names were reverted
- * upstream in cn#147; see the animate group parity block above.)
+ * Keep these grammar cases pinned independently of the reference dependency.
+ * cn#147 reverted open-ended animation names and cn#165 reverted v3 directions.
  */
 describe("grammar additions from shadcn-ui/cn#74", () => {
   test.each([
@@ -705,15 +707,18 @@ describe("grammar additions from shadcn-ui/cn#74", () => {
 
   test.each([
     ["bg-gradient-to-t bg-gradient-to-r", "bg-gradient-to-r"],
-    ["bg-gradient-to-r bg-linear-to-r", "bg-linear-to-r"],
-    ["bg-linear-to-r bg-gradient-to-l", "bg-gradient-to-l"],
-    ["bg-gradient-to-r bg-none", "bg-none"],
-    ["bg-radial bg-gradient-to-r", "bg-gradient-to-r"],
-    ["bg-gradient-to-r bg-red-500", "bg-gradient-to-r bg-red-500"],
+    ["bg-gradient-to-r bg-linear-to-r", "bg-gradient-to-r bg-linear-to-r"],
+    ["bg-linear-to-r bg-gradient-to-l", "bg-linear-to-r bg-gradient-to-l"],
+    ["bg-gradient-to-r bg-none", "bg-gradient-to-r bg-none"],
+    ["bg-radial bg-gradient-to-r", "bg-radial bg-gradient-to-r"],
+    ["bg-gradient-to-r bg-red-500", "bg-red-500"],
     ["bg-gradient-to-r from-red-500", "bg-gradient-to-r from-red-500"],
     ["bg-linear-to-r bg-conic", "bg-conic"],
-  ])("legacy gradient directions share the background-image group: %s", (input, expected) => {
+    ["hover:bg-blue-500 hover:bg-gradient-to-l", "hover:bg-gradient-to-l"],
+  ])("legacy gradient directions follow bg-color (cn#165): %s", (input, expected) => {
+    expect(twMerge(input)).toBe(expected);
     expect(cn(input)).toBe(expected);
+    expect(createTwMerge({cacheSize: 0})(input)).toBe(expected);
   });
 
   test.each([
