@@ -1,7 +1,6 @@
 import type {
   AnyRecord,
-  CompiledCompoundSlot,
-  CompiledCompoundVariant,
+  CompiledCompound,
   CompiledVariant,
   MergeAdapter,
   NormalizedOption,
@@ -33,6 +32,7 @@ import {
   normalizeCompoundSlotClasses,
   normalizeVariantOption,
 } from "./resolve-options.js";
+import {setOwn} from "./set-own.js";
 
 const EMPTY_ARRAY: never[] = [];
 
@@ -46,7 +46,7 @@ export const getCompleteProps = (
   props?: AnyRecord,
   slotProps?: AnyRecord,
 ): AnyRecord => {
-  const result: AnyRecord = {};
+  const result: AnyRecord = Object.create(null);
 
   for (const key in defaultVariants) {
     result[key] = defaultVariants[key];
@@ -182,7 +182,7 @@ export const pushCompoundClassForSlot = (result: any[], slotKey: string, classVa
     if (slotKey === "base") result.push(classValue);
   } else if (Array.isArray(classValue)) {
     if (slotKey === "base") result.push(...classValue);
-  } else if (classValue && typeof classValue === "object" && classValue[slotKey]) {
+  } else if (classValue && typeof classValue === "object" && Object.hasOwn(classValue, slotKey)) {
     result.push(classValue[slotKey]);
   }
 };
@@ -240,7 +240,7 @@ export const pushVariantClassesBySlot = (
 const pushCompoundClasses = (
   list: string[],
   count: number,
-  compounds: (CompiledCompoundVariant | CompiledCompoundSlot)[],
+  compounds: CompiledCompound[],
   defaultVariants: AnyRecord,
   props?: AnyRecord,
   slotProps?: AnyRecord,
@@ -263,7 +263,7 @@ const pushCompoundVariantClassesBySlot = (
   list: string[],
   count: number,
   slotKey: string,
-  compoundVariants: CompiledCompoundVariant[],
+  compoundVariants: CompiledCompound[],
   defaultVariants: AnyRecord,
   props?: AnyRecord,
   slotProps?: AnyRecord,
@@ -301,8 +301,8 @@ type PropsKind = typeof DYNAMIC | typeof STATIC | typeof STATIC_WITH_OVERRIDE;
 type ConditionKeys = Record<string, 1>;
 
 const collectConditionKeys = (
-  compoundVariants: CompiledCompoundVariant[],
-  compoundSlots: CompiledCompoundSlot[],
+  compoundVariants: CompiledCompound[],
+  compoundSlots: CompiledCompound[],
 ): ConditionKeys => {
   const conditions: ConditionKeys = Object.create(null);
 
@@ -489,7 +489,7 @@ const createVariantResolver = (
   const {base, defaultVariants, deferredError, variantKeys, variants} = resolved;
   let compiledCompoundVariants = resolved.compiledCompoundVariants;
   let compiledVariants = resolved.compiledVariants;
-  let compiledCompoundSlots: CompiledCompoundSlot[] = EMPTY_ARRAY;
+  let compiledCompoundSlots: CompiledCompound[] = EMPTY_ARRAY;
   let baseClasses = "";
   let hasCompounds = false;
   let conditionKeys: ConditionKeys | null = null;
@@ -549,9 +549,7 @@ const createVariantResolver = (
 
     if (state === COMPOUNDS_UNSAFE) return false;
 
-    // The edit may change the condition keys, so the cache key set goes too.
-    conditionKeys = null;
-    propKeys = null;
+    // Rule identities and condition keys are fixed at compilation.
     cache = null;
     staticCore = null;
 
@@ -643,8 +641,8 @@ const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
   const {defaultVariants, deferredError, slots, variantKeys, variants: variantMap} = resolved;
 
   let variants: CompiledVariant[] | null = null;
-  let compoundVariants: CompiledCompoundVariant[] | null = null;
-  let compoundSlots: CompiledCompoundSlot[] | null = null;
+  let compoundVariants: CompiledCompound[] | null = null;
+  let compoundSlots: CompiledCompound[] | null = null;
   let keys: string[] | null = null;
   let slotComputers: SlotComputer[] | null = null;
   let hasCompounds = false;
@@ -739,17 +737,18 @@ const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
     // Parent prop values for this result instance (a copy, not the caller's object).
     const values = snapshotProps(props, getPropKeys());
 
+    resolved.debugSlotProps?.set(result, values);
     for (let i = 0; i < slotKeys.length; i++) {
       const compute = computers[i];
       const core = compute(values, undefined);
 
-      result[slotKeys[i]] = (slotProps) => {
+      setOwn(result, slotKeys[i], (slotProps?: AnyRecord) => {
         if (slotProps == null) return core;
 
         if (!hasVariantOverride(slotProps)) return overrideMerge(core, slotProps);
 
         return overrideMerge(compute(values, slotProps), slotProps);
-      };
+      });
     }
 
     return result;
@@ -764,14 +763,15 @@ const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
     // The first snapshot follows a cold call. Targets can already have moved,
     // and unsafe metadata can keep changing while caching is disabled.
     if (compoundSlots!.length) {
-      resolved.compiledCompoundSlotsBySlot = indexCompoundSlotsBySlot(compoundSlots!);
+      resolved.compiledCompoundSlotsBySlot = indexCompoundSlotsBySlot(
+        compoundSlots!,
+        resolved.compiledCompoundSlotsBySlot,
+      );
     }
 
     if (state === COMPOUNDS_UNSAFE) return false;
 
-    // The edit may change the condition keys, so the cache key set goes too.
-    conditionKeys = null;
-    propKeys = null;
+    // Rule identities and condition keys are fixed at compilation.
     parentCache = null;
     staticResult = null;
 

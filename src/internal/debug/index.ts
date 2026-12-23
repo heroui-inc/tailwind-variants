@@ -21,16 +21,20 @@ export const createDebugComponent = (
 ): RuntimeComponent => {
   const shouldLog = IS_BROWSER;
 
+  if (shouldLog && resolved.mode === "slots") resolved.debugSlotProps = new WeakMap();
+
   return ((props?: AnyRecord): RuntimeResult => {
     const output = component(props);
-
     const trace = shouldLog ? collectTrace(resolved, props, output) : undefined;
 
     if (trace) logTrace(trace);
 
     if (typeof output === "string") return output;
 
-    const slots: Record<string, (slotProps?: AnyRecord) => string> = {};
+    // Shared static results use live defaults. Other results may have captured
+    // explicit props on a previous parent call.
+    const captured = resolved.debugSlotProps?.get(output);
+    const slots = {...output};
 
     for (const slotKey in output) {
       const slot = output[slotKey];
@@ -40,7 +44,10 @@ export const createDebugComponent = (
         const value = slot(slotProps);
 
         if (slotProps != null && parentSlot) {
-          logSlotTrace(traceSlot(resolved, slotKey, props, slotProps, value, parentSlot), slotKey);
+          logSlotTrace(
+            traceSlot(resolved, slotKey, captured, slotProps, value, parentSlot),
+            slotKey,
+          );
         }
 
         return value;

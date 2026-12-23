@@ -212,6 +212,17 @@ const iconButton = tv({ extend: button, base: "gap-2" });
 Variants, slots, defaults, and compounds are deep-merged. If two recipes share a variant key that
 should stay separate, call them individually and join with `cx` / `cn` instead.
 
+### Editing compound rules
+
+The first call captures the rule objects and their condition keys. On the next parent call,
+edits to an existing rule's condition values, `class`, `className`, or `compoundSlots` target
+list take effect. Create a new recipe to add, remove, reorder, or replace whole rules,
+or to change which condition keys a rule uses.
+
+A slot function you already hold keeps its original classes when called with no arguments
+or just a class override. Passing a variant override recomputes the slot using the latest
+target index from the parent.
+
 ## Defining variants apart from `tv()`
 
 Keep options in their own file (a theme, a shared preset) with `defineVariants`. It checks them

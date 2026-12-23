@@ -88,9 +88,9 @@ const buildTrace = (
   if (override) parts.push(override);
 
   return {
-    props: completeProps,
+    props: {...completeProps},
     base,
-    variants,
+    variants: {...variants},
     compounds,
     overridden: diffOverriddenClasses(parts.join(" "), result),
     result,
@@ -108,7 +108,7 @@ const traceFlat = (
 ): DebugTrace => {
   const {defaultVariants} = resolved;
   const completeProps = getCompleteProps(defaultVariants, props);
-  const variants: Record<string, string> = {};
+  const variants: Record<string, string> = Object.create(null);
 
   pushVariantClasses([], 0, resolved.compiledVariants!, defaultVariants, props, variants);
 
@@ -165,7 +165,7 @@ export const traceSlot = (
 
   const {defaultVariants} = resolved;
   const completeProps = getCompleteProps(defaultVariants, props, slotProps);
-  const variants: Record<string, string> = {};
+  const variants: Record<string, string> = Object.create(null);
 
   pushVariantClassesBySlot(
     [],
@@ -238,7 +238,7 @@ export const collectTrace = (
 
   if (typeof output === "string") return traceFlat(resolved, props, output);
 
-  const slots: Record<string, DebugTrace> = {};
+  const slots: Record<string, DebugTrace> = Object.create(null);
   const slotKeys = resolved.slotKeys ?? [];
 
   for (let i = 0; i < slotKeys.length; i++) {
