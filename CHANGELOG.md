@@ -1,3 +1,24 @@
+# [4.2.0](https://github.com/heroui-inc/tailwind-variants/compare/v4.1.0...v4.2.0) (2026-12-23)
+
+### ✨ Features
+
+- `createTwMerge` and `extendTailwindMerge` accept optional type parameters for extra class group and theme ids
+
+### ⚡ Performance
+
+- smaller compound value checks on the common cache path ([#329](https://github.com/heroui-inc/tailwind-variants/pull/329))
+- the first recurring override is cached per core
+- one shared join adapter for injected merge functions
+
+### 🐛 Fixes
+
+- built-in merge rules aligned with cn 0.5.2, so legacy `bg-gradient-to-*` conflicts with background colors and no longer conflicts with `bg-linear-to-*`, other background images, or `bg-none`
+- a child's own `base` wins when `extend` adds slots to a parent without slots ([#332](https://github.com/heroui-inc/tailwind-variants/pull/332))
+- slots named after prototype members, such as `constructor`, `toString`, or `__proto__`, return only the classes you define ([#333](https://github.com/heroui-inc/tailwind-variants/pull/333))
+- editing the `slots` list of an existing `compoundSlots` rule after the first call takes effect on the next parent call
+- `createTwMerge()` and `extendTailwindMerge()` without a config return the default merge instead of throwing
+- benchmark: interop suite and merge parity checks
+
 # [4.1.0](https://github.com/heroui-inc/tailwind-variants/compare/v4.0.2...v4.1.0) (2026-11-26)
 
 ### ✨ Features
