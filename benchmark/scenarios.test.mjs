@@ -3,9 +3,43 @@ import {expect, test, vi} from "vitest";
 import * as tv from "../src/index";
 
 import {createAdapter, createUtilityAdapter} from "./harness.mjs";
-import {assertEquivalentOutputs} from "./scenarios.mjs";
+import {assertEquivalentOutputs, scenarios} from "./scenarios.mjs";
 import {assertEquivalentUtilityOutputs} from "./utility-scenarios.mjs";
 import {buttonProps, cnStableInputs, mergeClassInputs} from "./workloads.mjs";
+
+test.each([2, 8])("alternates %i overrides per core in five-call batches", (count) => {
+  const adapter = createAdapter({id: "tv", kind: "tv", module: tv});
+  const invoke = vi.fn(adapter.invoke);
+  const task = scenarios
+    .find((row) => row.id === `invocation/overrides-${count}`)
+    .createTask({
+      ...adapter,
+      invoke,
+    });
+
+  invoke.mockClear();
+  for (let i = 0; i <= count; i++) task();
+  for (let i = 0; i <= count; i++) {
+    const batch = invoke.mock.calls.slice(i * buttonProps.length, (i + 1) * buttonProps.length);
+
+    expect(batch.map(([, props]) => props)).toEqual(
+      buttonProps.map((props) => ({...props, className: `test-override-${i % count}`})),
+    );
+  }
+  expect(invoke).toHaveBeenCalledTimes((count + 1) * buttonProps.length);
+});
+
+test("rejects shared cores in the two-override SSR workload", () => {
+  const adapter = createAdapter({id: "tv", kind: "tv", module: tv});
+  const row = scenarios.find((scenario) => scenario.id === "invocation/unique-classname-warm-two");
+
+  expect(() =>
+    row.createTask({
+      ...adapter,
+      invoke: (...args) => adapter.invoke(...args).replace(/^unique-two /, ""),
+    }),
+  ).toThrow("Expected an isolated override core");
+});
 
 test("benchmark parity checks expose both TV builds to the same overrides exactly once", () => {
   // Use identical implementations so this only tests how validation calls them.

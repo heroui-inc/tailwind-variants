@@ -151,6 +151,25 @@ The nested case exercises the JSON fallback.
 and both slot calls. It checks that the class leaves the old slot and reaches the new one.
 Releases that keep applying the class to the original slot show `—` for this row.
 
+`invocation/compound-class-edit` changes only the class on a rule with fixed targets.
+It measures one edit, one component call and both slot calls. The two rows distinguish
+the cost of refreshing classes from the cost of moving a rule.
+
+## Recurring overrides
+
+`invocation/overrides-2` and `invocation/overrides-8` cycle through prebuilt batches of
+five button calls. Each core sees the next override on each batch. Setup applies each
+override twice and checks both results. `invocation/unique-classname-warm-two` warms
+two overrides per core and then measures five unique calls per batch. Each scenario
+uses its own base class to avoid sharing override entries with the other rows.
+
+After `pnpm build`, run `node --expose-gc benchmark/override-retention.mjs` for a
+separate retention check. It applies each new override twice to the same core and
+interleaves a recurring value across cache rotations. The script checks every result
+and reports heap changes from a warmed baseline after garbage collection. Compare
+the trend across checkpoints in fresh processes. These figures include the merge
+engine and Node runtime and have no fixed pass/fail threshold.
+
 ## Multi-parent `extend`
 
 Multi-extend folds parents at **definition time** only. The per-call / invocation path is the
