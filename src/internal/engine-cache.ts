@@ -22,7 +22,11 @@ import type {MergeAdapterFactory} from "./types.js";
 
 import {cx, isEmptyObject} from "../utils.js";
 
-import {type CreateMergerConfig, createCompiledEngine} from "./compile-config/compile.js";
+import {
+  type CreateMergerConfig,
+  createCompiledEngine,
+  isFullConfig,
+} from "./compile-config/compile.js";
 import {
   cn,
   createBaseMergeAdapter,
@@ -216,8 +220,14 @@ export const createTwMerge = <
     DefaultClassGroupIds | NoInfer<AdditionalClassGroupIds>,
     DefaultThemeGroupIds | NoInfer<AdditionalThemeGroupIds>
   >,
-): TwMergeFunction =>
-  (input === undefined ? defaultApi : getApiFor(input as CreateMergerConfig)).engine.merge;
+): TwMergeFunction => {
+  if (input === undefined) return defaultApi.engine.merge;
+
+  const config = input as CreateMergerConfig;
+
+  // `getApiFor` reads flat fields as additions to the defaults, as `twMergeConfig` does.
+  return (isFullConfig(config) ? compileApi(config) : getApiFor(config)).engine.merge;
+};
 
 /** tailwind-merge's `extendTailwindMerge`: same input shapes, same result. */
 export const extendTailwindMerge = createTwMerge;
@@ -234,7 +244,7 @@ export const createTailwindMerge = (
 
   for (let i = 0; i < createConfigRest.length; i++) config = createConfigRest[i]!(config);
 
-  return getApiFor(config).engine.merge;
+  return compileApi(config).engine.merge;
 };
 
 /**
