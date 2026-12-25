@@ -1,3 +1,4 @@
+import {extendTailwindMerge as extendUpstream} from "tailwind-merge";
 import {afterEach, describe, expect, test} from "vitest";
 
 import * as configEntry from "../config-entry";
@@ -9,6 +10,7 @@ import {
 } from "../config-entry";
 import defaultClsx, * as defaultEntry from "../index";
 import {cn, cnMerge, cx as cxFull, tv} from "../index";
+import {getCompileCount} from "../internal/compile-config/compile.js";
 import {state} from "../internal/state.js";
 import liteClsx, * as liteEntry from "../lite";
 import {cn as cnLite, cx as cxLite} from "../lite";
@@ -693,6 +695,197 @@ describe("tailwind-merge and clsx alias targets", () => {
     ]) {
       expect(merge(input)).toBe("p-2 p-4 mt-1 m-3");
     }
+  });
+
+  describe("complete configs versus extensions", () => {
+    const foo = ["foo-a", "foo-b"];
+
+    const withoutPadding = (config: configEntry.AnyConfig): configEntry.AnyConfig => {
+      const {p: _p, ...classGroups} = config.classGroups;
+
+      return {...config, classGroups};
+    };
+
+    test("createTailwindMerge and createTwMerge drop a group removed from a complete config", () => {
+      const input = "p-2 p-4 m-2 m-3";
+      const complete = withoutPadding(configEntry.getDefaultConfig());
+
+      expect(
+        configEntry.createTailwindMerge(configEntry.getDefaultConfig, withoutPadding)(input),
+      ).toBe("p-2 p-4 m-3");
+      expect(createTwMerge(complete)(input)).toBe("p-2 p-4 m-3");
+    });
+
+    test("createTailwindMerge merges an extension-shaped factory result onto the defaults", () => {
+      const factory = () => ({extend: {classGroups: {foo}}}) as unknown as configEntry.AnyConfig;
+
+      expect(configEntry.createTailwindMerge(factory)("foo-a foo-b px-2 px-4")).toBe("foo-b px-4");
+    });
+
+    test("a complete config without cacheSize still replaces the defaults", () => {
+      const {cacheSize: _cacheSize, ...rest} = withoutPadding(configEntry.getDefaultConfig());
+      const config = rest as configEntry.AnyConfig;
+
+      expect(createTwMerge(config)("p-2 p-4 m-2 m-3")).toBe("p-2 p-4 m-3");
+      expect(configEntry.createTailwindMerge(() => config)("p-2 p-4 m-2 m-3")).toBe("p-2 p-4 m-3");
+    });
+
+    test.each([null, "px-2", 1])("createTwMerge(%j) fails like extendTailwindMerge", (input) => {
+      const config = input as unknown as configEntry.TWMergeConfig;
+
+      expect(() => configEntry.extendTailwindMerge(config)).toThrow(/weak map key/i);
+      expect(() => createTwMerge(config)).toThrow(/weak map key/i);
+    });
+
+    test("a flat extension with three group fields keeps the defaults", () => {
+      const merge = createTwMerge({
+        theme: {},
+        classGroups: {foo},
+        conflictingClassGroups: {},
+      } as configEntry.TWMergeConfig);
+
+      expect(merge("px-2 px-4")).toBe("px-4");
+      expect(merge("foo-a foo-b")).toBe("foo-b");
+    });
+
+    test("an object with every required field is a complete config", () => {
+      const merge = createTwMerge({
+        theme: {},
+        classGroups: {foo},
+        conflictingClassGroups: {},
+        conflictingClassGroupModifiers: {},
+        orderSensitiveModifiers: [],
+      } as configEntry.TWMergeConfig);
+
+      expect(merge("px-2 px-4 foo-a foo-b")).toBe("px-2 px-4 foo-b");
+    });
+
+    test("a config missing or mistyping a required field extends the defaults", () => {
+      const {orderSensitiveModifiers: _modifiers, ...missing} = withoutPadding(
+        configEntry.getDefaultConfig(),
+      );
+      const mistyped = {...missing, orderSensitiveModifiers: undefined};
+
+      for (const config of [missing, mistyped]) {
+        expect(createTwMerge(config as configEntry.TWMergeConfig)("p-2 p-4 m-2 m-3")).toBe(
+          "p-4 m-3",
+        );
+      }
+    });
+
+    test("extend and override apply next to a spread default config", () => {
+      const extended = createTwMerge({
+        ...configEntry.getDefaultConfig(),
+        extend: {classGroups: {foo}},
+      });
+      const overridden = createTwMerge({
+        ...configEntry.getDefaultConfig(),
+        override: {classGroups: {p: []}},
+      });
+
+      expect(extended("foo-a foo-b p-2 p-4")).toBe("foo-b p-4");
+      expect(overridden("p-2 p-4 m-2 m-3")).toBe("p-2 p-4 m-3");
+    });
+
+    test("extend and override apply to the config's own groups without mutating it", () => {
+      const config = {
+        ...withoutPadding(configEntry.getDefaultConfig()),
+        extend: {classGroups: {foo, m: ["m-custom"]}},
+        override: {classGroups: {z: []}},
+      };
+      const {m, z} = config.classGroups;
+      const before = getCompileCount();
+      const merge = createTwMerge(config);
+
+      expect(merge("p-2 p-4 z-1 z-2 foo-a foo-b m-2 m-custom")).toBe(
+        "p-2 p-4 z-1 z-2 foo-b m-custom",
+      );
+      expect(createTwMerge(config)).toBe(merge);
+      expect(getCompileCount()).toBe(before + 1);
+      expect(config.classGroups.m).toBe(m);
+      expect(config.classGroups.z).toBe(z);
+      expect("foo" in config.classGroups).toBe(false);
+    });
+
+    test("createTailwindMerge ignores extend on a complete config that createTwMerge extends", () => {
+      const config = {...configEntry.getDefaultConfig(), extend: {classGroups: {foo}}};
+
+      for (let i = 0; i < 2; i++) {
+        expect(createTwMerge(config)("foo-a foo-b")).toBe("foo-b");
+        expect(configEntry.createTailwindMerge(() => config)("foo-a foo-b")).toBe("foo-a foo-b");
+      }
+    });
+
+    test("twMergeConfig and extendTailwindMerge add flat fields after override", () => {
+      const twMergeConfig = {
+        ...configEntry.getDefaultConfig(),
+        override: {classGroups: {p: []}},
+      };
+      const merge = configEntry.extendTailwindMerge({
+        classGroups: {foo: ["foo-c"]},
+        override: {classGroups: {foo}},
+      } as configEntry.TWMergeConfig);
+
+      expect(createTwMerge(twMergeConfig)("p-2 p-4")).toBe("p-2 p-4");
+      expect(cnMergeCustom("p-2 p-4")({twMergeConfig})).toBe("p-4");
+      expect(merge("foo-a foo-b foo-c")).toBe("foo-c");
+    });
+
+    test("prototype-inherited fields do not make a complete config", () => {
+      const inherited = Object.create({
+        theme: {},
+        classGroups: {foo},
+        conflictingClassGroups: {},
+      }) as configEntry.TWMergeConfig;
+      const inheritedComplete = Object.create(
+        withoutPadding(configEntry.getDefaultConfig()),
+      ) as configEntry.TWMergeConfig;
+
+      expect(createTwMerge(inherited)("px-2 px-4")).toBe("px-4");
+      expect(createTwMerge(inheritedComplete)("p-2 p-4")).toBe("p-4");
+    });
+
+    test("extendTailwindMerge extends with objects and replaces with functions", () => {
+      const complete = withoutPadding(configEntry.getDefaultConfig());
+
+      expect(configEntry.extendTailwindMerge(complete)("p-2 p-4")).toBe("p-4");
+      expect(extendUpstream(complete)("p-2 p-4")).toBe("p-4");
+      expect(configEntry.extendTailwindMerge(withoutPadding)("p-2 p-4 m-2 m-3")).toBe(
+        "p-2 p-4 m-3",
+      );
+      expect(configEntry.extendTailwindMerge()).toBe(defaultEntry.twMerge);
+    });
+
+    test("one complete config object compiles once until reset", () => {
+      const complete = withoutPadding(configEntry.getDefaultConfig());
+      const before = getCompileCount();
+      const merge = createTwMerge(complete);
+
+      for (let i = 0; i < 5; i++) expect(createTwMerge(complete)).toBe(merge);
+      expect(configEntry.createTailwindMerge(() => complete)).toBe(merge);
+      expect(merge("p-2 p-4")).toBe("p-2 p-4");
+      expect(getCompileCount()).toBe(before + 1);
+
+      state.reset();
+
+      expect(createTwMerge(complete)).not.toBe(merge);
+      expect(getCompileCount()).toBe(before + 2);
+    });
+
+    test.each(["complete first", "extension first"])("one object, two engines (%s)", (order) => {
+      const complete = withoutPadding(configEntry.getDefaultConfig());
+      const checks = [
+        () => expect(createTwMerge(complete)("p-2 p-4")).toBe("p-2 p-4"),
+        () => {
+          expect(cnMergeCustom("p-2 p-4")({twMergeConfig: complete})).toBe("p-4");
+          expect(customTV({base: "p-2 p-4"}, {twMergeConfig: complete})()).toBe("p-4");
+          expect(configEntry.extendTailwindMerge(complete)("p-2 p-4")).toBe("p-4");
+        },
+      ];
+
+      if (order === "extension first") checks.reverse();
+      for (const check of [...checks, ...checks]) check();
+    });
   });
 
   test("validators from the config entry compile to span opcodes in custom groups", () => {
