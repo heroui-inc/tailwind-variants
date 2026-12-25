@@ -1,3 +1,12 @@
+# [4.2.1](https://github.com/heroui-inc/tailwind-variants/compare/v4.2.0...v4.2.1) (2026-12-25)
+
+### 🐛 Fixes
+
+- `createTwMerge` and `createTailwindMerge` now use a complete merge config as given instead of merging removed groups or conflicts back from the defaults ([#334](https://github.com/heroui-inc/tailwind-variants/pull/334), [#335](https://github.com/heroui-inc/tailwind-variants/pull/335))
+- `createTwMerge` classifies an object as complete only when all five required fields are own properties with valid types, so partial/flat extensions and arrays continue to extend the defaults
+- `extendTailwindMerge` always treats object inputs as extensions, matching `tailwind-merge`
+- `createTailwindMerge` recompiles on every call so transforms mutating a shared base config never return a stale merger, and treats non-complete factory objects as extensions
+
 # [4.2.0](https://github.com/heroui-inc/tailwind-variants/compare/v4.1.0...v4.2.0) (2026-12-23)
 
 ### ✨ Features
