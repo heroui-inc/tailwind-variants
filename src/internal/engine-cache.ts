@@ -23,6 +23,7 @@ import type {MergeAdapterFactory} from "./types.js";
 import {cx, isEmptyObject} from "../utils.js";
 
 import {type CreateMergerConfig, createCompiledEngine} from "./compile-config/compile.js";
+import {mergeConfigs} from "./compile-config/merge-configs.js";
 import {
   cn,
   createBaseMergeAdapter,
@@ -153,11 +154,58 @@ const toMergerConfig = (config: TWMergeConfig): ConfigExtension | undefined => {
 
 let byObject = new WeakMap<object, MergeApi>();
 let byKey = new Map<string, MergeApi>();
+// Separate from `byObject`: the same object means an extension when used as `twMergeConfig`.
+let byFullConfig = new WeakMap<object, MergeApi>();
+
+const isObject = (value: unknown): boolean =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+// Strict, unlike `isFullConfig`: all five required fields must be own and well typed to replace the defaults.
+const hasCompleteFields = (input: CreateMergerConfig): input is AnyConfig => {
+  if (!isObject(input)) return false;
+
+  const config = input as Partial<AnyConfig>;
+
+  return (
+    Object.hasOwn(config, "theme") &&
+    isObject(config.theme) &&
+    Object.hasOwn(config, "classGroups") &&
+    isObject(config.classGroups) &&
+    Object.hasOwn(config, "conflictingClassGroups") &&
+    isObject(config.conflictingClassGroups) &&
+    Object.hasOwn(config, "conflictingClassGroupModifiers") &&
+    isObject(config.conflictingClassGroupModifiers) &&
+    Object.hasOwn(config, "orderSensitiveModifiers") &&
+    Array.isArray(config.orderSensitiveModifiers)
+  );
+};
+
+const hasOwnExtension = (config: object): boolean =>
+  Object.hasOwn(config, "extend") || Object.hasOwn(config, "override");
+
+// Copies the maps because `mergeConfigs` mutates its base.
+const applyOwnExtension = (config: AnyConfig & ConfigExtension): AnyConfig =>
+  mergeConfigs(
+    {
+      ...config,
+      theme: {...config.theme},
+      classGroups: {...config.classGroups},
+      conflictingClassGroups: {...config.conflictingClassGroups},
+      conflictingClassGroupModifiers: {...config.conflictingClassGroupModifiers},
+    },
+    {...config, extend: config.extend ?? {}, override: config.override ?? {}},
+  );
 
 const compileApi = (config: CreateMergerConfig): MergeApi => {
   const {engine, cacheSize} = createCompiledEngine(config);
 
   return createMergeApi(engine, wrapClsx(engine.mergeString, engine), cacheSize);
+};
+
+const compileExtension = (config: TWMergeConfig): MergeApi => {
+  const extension = toMergerConfig(config);
+
+  return extension === undefined ? defaultApi : compileApi(extension);
 };
 
 // Engine + caches for any config input; compiles only when neither identity nor structure is known.
@@ -177,15 +225,21 @@ export const getApiFor = (input: CreateMergerConfig): MergeApi => {
     }
   }
 
-  if (typeof input === "function") {
-    api = compileApi(input);
-  } else {
-    const extension = toMergerConfig(input as TWMergeConfig);
-
-    api = extension === undefined ? defaultApi : compileApi(extension);
-  }
+  api = typeof input === "function" ? compileApi(input) : compileExtension(input as TWMergeConfig);
   byObject.set(input, api);
   if (key !== null) byKey.set(key, api);
+
+  return api;
+};
+
+// Cached by identity only, so mutating a config after its first use has no effect, as in `byObject`.
+const getFullConfigApi = (config: AnyConfig): MergeApi => {
+  let api = byFullConfig.get(config);
+
+  if (api === undefined) {
+    api = compileApi(hasOwnExtension(config) ? applyOwnExtension(config) : config);
+    byFullConfig.set(config, api);
+  }
 
   return api;
 };
@@ -193,6 +247,7 @@ export const getApiFor = (input: CreateMergerConfig): MergeApi => {
 state.onReset(() => {
   byObject = new WeakMap();
   byKey = new Map();
+  byFullConfig = new WeakMap();
 });
 
 // Adapter for a resolved recipe config; a `twMergeConfig` compiles here, once.
@@ -207,8 +262,34 @@ export type TwMergeFunction = Engine["merge"];
  * a `(defaultConfig) => config` function, or a complete config. Accepts the
  * same arguments as `twMerge`, so it can be injected through `twMerge` on any
  * entry (including lite) or used directly.
+ *
+ * A complete config (`theme`, `classGroups`, `conflictingClassGroups`,
+ * `conflictingClassGroupModifiers`, and `orderSensitiveModifiers`) replaces the
+ * defaults here, while `twMergeConfig` on `tv`, `createTV`, or `cnMerge` always
+ * extends them.
  */
 export const createTwMerge = <
+  AdditionalClassGroupIds extends string = string,
+  AdditionalThemeGroupIds extends string = string,
+>(
+  input?: CreateMergerConfig<
+    DefaultClassGroupIds | NoInfer<AdditionalClassGroupIds>,
+    DefaultThemeGroupIds | NoInfer<AdditionalThemeGroupIds>
+  >,
+): TwMergeFunction => {
+  if (input === undefined) return defaultApi.engine.merge;
+
+  const config = input as CreateMergerConfig;
+
+  // `getApiFor` reads flat fields as additions to the defaults, as `twMergeConfig` does.
+  return (hasCompleteFields(config) ? getFullConfigApi(config) : getApiFor(config)).engine.merge;
+};
+
+/**
+ * tailwind-merge's `extendTailwindMerge`: an object always extends the default
+ * config, including flat fields and complete configs.
+ */
+export const extendTailwindMerge = <
   AdditionalClassGroupIds extends string = string,
   AdditionalThemeGroupIds extends string = string,
 >(
@@ -219,12 +300,10 @@ export const createTwMerge = <
 ): TwMergeFunction =>
   (input === undefined ? defaultApi : getApiFor(input as CreateMergerConfig)).engine.merge;
 
-/** tailwind-merge's `extendTailwindMerge`: same input shapes, same result. */
-export const extendTailwindMerge = createTwMerge;
-
 /**
  * tailwind-merge's `createTailwindMerge`: a function returning the first
- * config, then any number of `(config) => config` transforms.
+ * config, then any number of `(config) => config` transforms. A final result
+ * that is not a complete config extends the defaults.
  */
 export const createTailwindMerge = (
   createConfigFirst: () => AnyConfig,
@@ -234,7 +313,10 @@ export const createTailwindMerge = (
 
   for (let i = 0; i < createConfigRest.length; i++) config = createConfigRest[i]!(config);
 
-  return getApiFor(config).engine.merge;
+  const isExtension = isObject(config) && !hasCompleteFields(config);
+
+  // Uncached like tailwind-merge: a transform may mutate a config shared between calls.
+  return (isExtension ? compileExtension(config) : compileApi(config)).engine.merge;
 };
 
 /**

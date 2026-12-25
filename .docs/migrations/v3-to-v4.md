@@ -34,6 +34,10 @@ import { createTV } from "tailwind-variants/lite";
 export const tv = createTV({ twMerge: createTwMerge(twMergeConfig) });
 ```
 
+The two differ for a complete config, one with `theme`, `classGroups`, `conflictingClassGroups`,
+`conflictingClassGroupModifiers`, and `orderSensitiveModifiers`. `createTwMerge` replaces the
+defaults with it. `twMergeConfig` always extends them.
+
 ### `experimentalParseClassName` is not supported
 
 Compiled tables cannot run a per-class parse hook. Keep `tailwind-merge` and inject it:
