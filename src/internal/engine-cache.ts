@@ -157,8 +157,10 @@ let byKey = new Map<string, MergeApi>();
 // Separate from `byObject`: the same object means an extension when used as `twMergeConfig`.
 let byFullConfig = new WeakMap<object, MergeApi>();
 
-const isObject = (value: unknown): boolean => typeof value === "object" && value !== null;
+const isObject = (value: unknown): boolean =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
+// Strict, unlike `isFullConfig`: all five required fields must be own and well typed to replace the defaults.
 const hasCompleteFields = (input: CreateMergerConfig): input is AnyConfig => {
   if (!isObject(input)) return false;
 
@@ -200,6 +202,12 @@ const compileApi = (config: CreateMergerConfig): MergeApi => {
   return createMergeApi(engine, wrapClsx(engine.mergeString, engine), cacheSize);
 };
 
+const compileExtension = (config: TWMergeConfig): MergeApi => {
+  const extension = toMergerConfig(config);
+
+  return extension === undefined ? defaultApi : compileApi(extension);
+};
+
 // Engine + caches for any config input; compiles only when neither identity nor structure is known.
 export const getApiFor = (input: CreateMergerConfig): MergeApi => {
   let api = byObject.get(input);
@@ -217,13 +225,7 @@ export const getApiFor = (input: CreateMergerConfig): MergeApi => {
     }
   }
 
-  if (typeof input === "function") {
-    api = compileApi(input);
-  } else {
-    const extension = toMergerConfig(input as TWMergeConfig);
-
-    api = extension === undefined ? defaultApi : compileApi(extension);
-  }
+  api = typeof input === "function" ? compileApi(input) : compileExtension(input as TWMergeConfig);
   byObject.set(input, api);
   if (key !== null) byKey.set(key, api);
 
@@ -260,6 +262,11 @@ export type TwMergeFunction = Engine["merge"];
  * a `(defaultConfig) => config` function, or a complete config. Accepts the
  * same arguments as `twMerge`, so it can be injected through `twMerge` on any
  * entry (including lite) or used directly.
+ *
+ * A complete config (`theme`, `classGroups`, `conflictingClassGroups`,
+ * `conflictingClassGroupModifiers`, and `orderSensitiveModifiers`) replaces the
+ * defaults here, while `twMergeConfig` on `tv`, `createTV`, or `cnMerge` always
+ * extends them.
  */
 export const createTwMerge = <
   AdditionalClassGroupIds extends string = string,
@@ -278,7 +285,10 @@ export const createTwMerge = <
   return (hasCompleteFields(config) ? getFullConfigApi(config) : getApiFor(config)).engine.merge;
 };
 
-/** tailwind-merge's `extendTailwindMerge`: objects always extend the default config. */
+/**
+ * tailwind-merge's `extendTailwindMerge`: an object always extends the default
+ * config, including flat fields and complete configs.
+ */
 export const extendTailwindMerge = <
   AdditionalClassGroupIds extends string = string,
   AdditionalThemeGroupIds extends string = string,
@@ -292,7 +302,8 @@ export const extendTailwindMerge = <
 
 /**
  * tailwind-merge's `createTailwindMerge`: a function returning the first
- * config, then any number of `(config) => config` transforms.
+ * config, then any number of `(config) => config` transforms. A final result
+ * that is not a complete config extends the defaults.
  */
 export const createTailwindMerge = (
   createConfigFirst: () => AnyConfig,
@@ -302,8 +313,10 @@ export const createTailwindMerge = (
 
   for (let i = 0; i < createConfigRest.length; i++) config = createConfigRest[i]!(config);
 
-  // tailwind-merge ignores `extend` / `override` here, so these must not share `createTwMerge`'s cache.
-  return (hasOwnExtension(config) ? compileApi(config) : getFullConfigApi(config)).engine.merge;
+  const isExtension = isObject(config) && !hasCompleteFields(config);
+
+  // Uncached like tailwind-merge: a transform may mutate a config shared between calls.
+  return (isExtension ? compileExtension(config) : compileApi(config)).engine.merge;
 };
 
 /**

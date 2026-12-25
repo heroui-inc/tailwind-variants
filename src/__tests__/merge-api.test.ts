@@ -1,4 +1,7 @@
-import {extendTailwindMerge as extendUpstream} from "tailwind-merge";
+import {
+  createTailwindMerge as createUpstream,
+  extendTailwindMerge as extendUpstream,
+} from "tailwind-merge";
 import {afterEach, describe, expect, test} from "vitest";
 
 import * as configEntry from "../config-entry";
@@ -722,6 +725,51 @@ describe("tailwind-merge and clsx alias targets", () => {
       expect(configEntry.createTailwindMerge(factory)("foo-a foo-b px-2 px-4")).toBe("foo-b px-4");
     });
 
+    test.each([
+      ["one group field", {classGroups: {foo}}],
+      ["three group fields", {theme: {}, classGroups: {foo}, conflictingClassGroups: {}}],
+    ])("createTailwindMerge merges a flat factory result with %s onto the defaults", (_, flat) => {
+      const factory = () => flat as unknown as configEntry.AnyConfig;
+
+      expect(configEntry.createTailwindMerge(factory)("foo-a foo-b px-2 px-4 p-2 p-4")).toBe(
+        "foo-b p-4",
+      );
+    });
+
+    test("createTailwindMerge keeps the defaults for empty and static-only factory results", () => {
+      const create = (config: object) =>
+        configEntry.createTailwindMerge(() => config as configEntry.AnyConfig);
+
+      expect(create({})("px-2 px-4")).toBe("px-4");
+      expect(create({cacheSize: 0})("px-2 px-4")).toBe("px-4");
+      expect(create({prefix: "tw"})("tw:px-2 tw:px-4 px-2 px-4")).toBe("tw:px-4 px-2 px-4");
+    });
+
+    test.each([null, undefined, "px-2", 1])("createTailwindMerge(() => %j) throws", (result) => {
+      const factory = () => result as unknown as configEntry.AnyConfig;
+
+      expect(() => configEntry.createTailwindMerge(factory)).toThrow(TypeError);
+    });
+
+    test("createTailwindMerge sees a shared base mutated by a later transform", () => {
+      for (const create of [
+        configEntry.createTailwindMerge,
+        createUpstream as unknown as typeof configEntry.createTailwindMerge,
+      ]) {
+        const base = configEntry.getDefaultConfig();
+        const extendBase = (classGroups: Record<string, string[]>) =>
+          create(
+            () => base,
+            (config) => configEntry.mergeConfigs(config, {extend: {classGroups}}),
+          );
+
+        expect(extendBase({foo})("foo-a foo-b bar-a bar-b")).toBe("foo-b bar-a bar-b");
+        expect(extendBase({bar: ["bar-a", "bar-b"]})("foo-a foo-b bar-a bar-b")).toBe(
+          "foo-b bar-b",
+        );
+      }
+    });
+
     test("a complete config without cacheSize still replaces the defaults", () => {
       const {cacheSize: _cacheSize, ...rest} = withoutPadding(configEntry.getDefaultConfig());
       const config = rest as configEntry.AnyConfig;
@@ -761,16 +809,45 @@ describe("tailwind-merge and clsx alias targets", () => {
     });
 
     test("a config missing or mistyping a required field extends the defaults", () => {
-      const {orderSensitiveModifiers: _modifiers, ...missing} = withoutPadding(
-        configEntry.getDefaultConfig(),
-      );
-      const mistyped = {...missing, orderSensitiveModifiers: undefined};
+      const complete = withoutPadding(configEntry.getDefaultConfig());
+      const {orderSensitiveModifiers: _order, ...missingOrder} = complete;
+      const {conflictingClassGroupModifiers: _modifiers, ...missingModifiers} = complete;
+      const mistyped = {...complete, orderSensitiveModifiers: undefined};
 
-      for (const config of [missing, mistyped]) {
+      for (const config of [missingOrder, missingModifiers, mistyped]) {
         expect(createTwMerge(config as configEntry.TWMergeConfig)("p-2 p-4 m-2 m-3")).toBe(
           "p-4 m-3",
         );
       }
+    });
+
+    test.each([
+      ["theme is a string", {theme: "x"}],
+      ["theme is an array", {theme: []}],
+      ["classGroups is a number", {classGroups: 1}],
+      ["classGroups is an array", {classGroups: []}],
+      ["conflictingClassGroups is an array", {conflictingClassGroups: []}],
+      ["conflictingClassGroupModifiers is an array", {conflictingClassGroupModifiers: []}],
+      [
+        "every field is an array",
+        {
+          theme: [],
+          classGroups: [],
+          conflictingClassGroups: [],
+          conflictingClassGroupModifiers: [],
+        },
+      ],
+    ])("a config extends the defaults when %s", (_, fields) => {
+      const config = {
+        theme: {},
+        classGroups: {foo},
+        conflictingClassGroups: {},
+        conflictingClassGroupModifiers: {},
+        orderSensitiveModifiers: [],
+        ...fields,
+      } as unknown as configEntry.TWMergeConfig;
+
+      expect(createTwMerge(config)("px-2 px-4")).toBe("px-4");
     });
 
     test("extend and override apply next to a spread default config", () => {
@@ -806,6 +883,47 @@ describe("tailwind-merge and clsx alias targets", () => {
       expect(config.classGroups.z).toBe(z);
       expect("foo" in config.classGroups).toBe(false);
     });
+
+    test("extend and override on every map leave the caller's config unchanged", () => {
+      // `structuredClone` rejects the validator functions inside a config.
+      const clone = (value: unknown): unknown => {
+        if (Array.isArray(value)) return value.map(clone);
+        if (typeof value !== "object" || value === null) return value;
+
+        return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, clone(item)]));
+      };
+      const config = {
+        ...withoutPadding(configEntry.getDefaultConfig()),
+        extend: {
+          theme: {spacing: ["gutter"], added: ["x"]},
+          classGroups: {foo, m: ["m-custom"]},
+          conflictingClassGroups: {foo: ["m"], px: ["m"]},
+          conflictingClassGroupModifiers: {foo: ["m"], "font-size": ["m"]},
+        },
+        override: {
+          theme: {radius: ["round"]},
+          classGroups: {z: []},
+          conflictingClassGroups: {gap: []},
+          conflictingClassGroupModifiers: {"font-size": []},
+        },
+      };
+      const before = clone(config);
+
+      expect(createTwMerge(config)("m-2 foo-a foo-b")).toBe("foo-b");
+      expect(config).toEqual(before);
+    });
+
+    test.each([{extend: null}, {override: null}, {extend: null, override: null}])(
+      "a complete config with %j behaves like one without it",
+      (nulls) => {
+        const config = {
+          ...withoutPadding(configEntry.getDefaultConfig()),
+          ...nulls,
+        } as unknown as configEntry.TWMergeConfig;
+
+        expect(createTwMerge(config)("p-2 p-4 m-2 m-3")).toBe("p-2 p-4 m-3");
+      },
+    );
 
     test("createTailwindMerge ignores extend on a complete config that createTwMerge extends", () => {
       const config = {...configEntry.getDefaultConfig(), extend: {classGroups: {foo}}};
@@ -862,14 +980,16 @@ describe("tailwind-merge and clsx alias targets", () => {
       const merge = createTwMerge(complete);
 
       for (let i = 0; i < 5; i++) expect(createTwMerge(complete)).toBe(merge);
-      expect(configEntry.createTailwindMerge(() => complete)).toBe(merge);
-      expect(merge("p-2 p-4")).toBe("p-2 p-4");
+      expect(merge("p-2 p-4 m-2 m-3")).toBe("p-2 p-4 m-3");
       expect(getCompileCount()).toBe(before + 1);
 
       state.reset();
 
       expect(createTwMerge(complete)).not.toBe(merge);
       expect(getCompileCount()).toBe(before + 2);
+      expect(configEntry.createTailwindMerge(() => complete)("p-2 p-4 m-2 m-3")).toBe(
+        "p-2 p-4 m-3",
+      );
     });
 
     test.each(["complete first", "extension first"])("one object, two engines (%s)", (order) => {

@@ -29,6 +29,7 @@ let compileCount = 0;
 /** @internal Number of table compilations so far (tests assert configs compile once). */
 export const getCompileCount = (): number => compileCount;
 
+// Loose, unlike `hasCompleteFields`: only tells a resolved config from `{ extend, override }` before compiling.
 const isFullConfig = (input: object): input is AnyConfig =>
   "classGroups" in input && "theme" in input && "conflictingClassGroups" in input;
 
