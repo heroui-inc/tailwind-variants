@@ -770,6 +770,20 @@ describe("tailwind-merge and clsx alias targets", () => {
       }
     });
 
+    test.each([
+      ["flat", (classGroups: Record<string, string[]>) => ({classGroups})],
+      ["extend-shaped", (classGroups: Record<string, string[]>) => ({extend: {classGroups}})],
+    ])("createTailwindMerge sees a shared %s extension mutated between calls", (_, toConfig) => {
+      const classGroups: Record<string, string[]> = {foo};
+      const shared = toConfig(classGroups) as unknown as configEntry.AnyConfig;
+      const factory = () => shared;
+      const input = "foo-a foo-b bar-a bar-b px-2 px-4";
+
+      expect(configEntry.createTailwindMerge(factory)(input)).toBe("foo-b bar-a bar-b px-4");
+      classGroups.bar = ["bar-a", "bar-b"];
+      expect(configEntry.createTailwindMerge(factory)(input)).toBe("foo-b bar-b px-4");
+    });
+
     test("a complete config without cacheSize still replaces the defaults", () => {
       const {cacheSize: _cacheSize, ...rest} = withoutPadding(configEntry.getDefaultConfig());
       const config = rest as configEntry.AnyConfig;
