@@ -29,7 +29,7 @@ let compileCount = 0;
 /** @internal Number of table compilations so far (tests assert configs compile once). */
 export const getCompileCount = (): number => compileCount;
 
-const isFullConfig = (input: object): input is AnyConfig =>
+export const isFullConfig = (input: object): input is AnyConfig =>
   "classGroups" in input && "theme" in input && "conflictingClassGroups" in input;
 
 // Resolve any accepted config input into a complete merger config.

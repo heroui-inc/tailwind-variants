@@ -677,6 +677,24 @@ describe("tailwind-merge and clsx alias targets", () => {
     expect(created("foo-a foo-b")).toBe("foo-a foo-b");
   });
 
+  test("complete merger configs replace the default config", () => {
+    const withoutPadding = (config: configEntry.AnyConfig): configEntry.AnyConfig => {
+      const {p: _p, ...classGroups} = config.classGroups;
+
+      return {...config, classGroups, conflictingClassGroups: {}};
+    };
+    const complete = withoutPadding(configEntry.getDefaultConfig());
+    const input = "p-2 p-4 mt-1 m-2 m-3";
+
+    for (const merge of [
+      configEntry.createTailwindMerge(configEntry.getDefaultConfig, withoutPadding),
+      configEntry.createTwMerge(complete),
+      configEntry.createTwMerge(withoutPadding),
+    ]) {
+      expect(merge(input)).toBe("p-2 p-4 mt-1 m-3");
+    }
+  });
+
   test("validators from the config entry compile to span opcodes in custom groups", () => {
     const merge = configEntry.createTwMerge({
       extend: {
