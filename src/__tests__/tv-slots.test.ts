@@ -587,6 +587,49 @@ describe("tv (slot overrides)", () => {
     expect(button({color: "blue"}).base({color: null} as any)).toBe("base");
   });
 
+  test("distinguishes null from undefined when another slot variant changes", () => {
+    const button = tv({
+      slots: {base: "base", icon: "icon"},
+      variants: {
+        color: {
+          red: {base: "text-red-500"},
+          blue: {base: "text-blue-500", icon: "fill-blue-500"},
+        },
+        size: {sm: "p-2", lg: "p-4"},
+      },
+      defaultVariants: {color: "red", size: "sm"},
+      compoundVariants: [{color: "blue", size: "lg", class: {base: "font-bold"}}],
+      compoundSlots: [{color: "blue", size: "lg", slots: ["base"], class: "rounded"}],
+    });
+    const {base, icon} = button({color: "blue"});
+
+    // Changing size forces the slot to resolve both axes again.
+    expect(base({color: undefined, size: "lg"})).toBe("base text-blue-500 p-4 font-bold rounded");
+    expect(base({color: null, size: "lg", className: "extra"} as any)).toBe("base p-4 extra");
+    expect(base()).toBe("base text-blue-500 p-2");
+    expect(icon()).toBe("icon fill-blue-500");
+
+    const cleared = button({color: null} as any);
+
+    expect(cleared.base({color: undefined, size: "lg"})).toBe("base p-4");
+    expect(cleared.base({color: "blue"})).toBe("base text-blue-500 p-2");
+  });
+
+  test("drops the boolean variant but keeps false-matching compounds on null", () => {
+    const button = tv({
+      slots: {base: "base"},
+      variants: {active: {true: {base: "on"}, false: {base: "off"}}},
+      defaultVariants: {active: true},
+      compoundVariants: [{active: false, class: {base: "inactive"}}],
+      compoundSlots: [{active: false, slots: ["base"], class: "muted"}],
+    });
+    const {base} = button();
+
+    expect(base({active: false})).toBe("base off inactive muted");
+    expect(base({active: null} as any)).toBe("base inactive muted");
+    expect(base()).toBe("base on");
+  });
+
   test("preserves defaultVariants for compoundSlots when slot props contain undefined", () => {
     const component = tv({
       slots: {
