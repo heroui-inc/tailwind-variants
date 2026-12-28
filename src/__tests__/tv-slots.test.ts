@@ -563,6 +563,30 @@ describe("tv (slot overrides)", () => {
     expect(root({orientation: null, variant: null} as any)).toBe("");
   });
 
+  test("drops a variant when a slot function receives null", () => {
+    const button = tv({
+      slots: {base: "base", icon: "icon"},
+      variants: {
+        color: {
+          red: {base: "text-red-500", icon: "fill-red-500"},
+          blue: {base: "text-blue-500"},
+        },
+      },
+      compoundVariants: [{color: "red", class: {base: "font-bold"}}],
+      defaultVariants: {color: "red"},
+    });
+
+    const {base, icon} = button();
+
+    expect(base()).toBe("base text-red-500 font-bold");
+    expect(base({color: undefined})).toBe("base text-red-500 font-bold");
+    // Same as passing null to the component itself.
+    expect(base({color: null} as any)).toBe("base");
+    expect(base({color: null} as any)).toBe(button({color: null} as any).base());
+    expect(icon({color: null} as any)).toBe("icon");
+    expect(button({color: "blue"}).base({color: null} as any)).toBe("base");
+  });
+
   test("preserves defaultVariants for compoundSlots when slot props contain undefined", () => {
     const component = tv({
       slots: {
