@@ -1,3 +1,12 @@
+# [4.2.2](https://github.com/heroui-inc/tailwind-variants/compare/v4.2.1...v4.2.2) (2026-12-29)
+
+### 🐛 Fixes
+
+- Slot functions now drop a variant when they receive `null`, matching the parent, while `undefined` still falls back to the parent value or default ([#336](https://github.com/heroui-inc/tailwind-variants/pull/336), [#337](https://github.com/heroui-inc/tailwind-variants/pull/337))
+- Explicit `null` and an omitted prop no longer share a cache entry when the variant default is `null`
+- A getter or custom merge function that renders again no longer lets an outer render overwrite a newer cache entry
+- Overriding a variant on a previously returned slot reads the current compound classes and slot targets, and debug traces use the same matching logic
+
 # [4.2.1](https://github.com/heroui-inc/tailwind-variants/compare/v4.2.0...v4.2.1) (2026-12-25)
 
 ### 🐛 Fixes
