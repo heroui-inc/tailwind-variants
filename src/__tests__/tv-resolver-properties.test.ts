@@ -123,6 +123,140 @@ describe.each(entries)("%s resolver properties", (_, make) => {
 });
 
 describe.each(entries)("%s cache properties", (_, make) => {
+  test("cold slot overrides keep explicit values and follow omitted defaults", () => {
+    const cases = [
+      [undefined, "negative"],
+      [null, ""],
+      [false, "negative"],
+      [true, "positive"],
+      [0, "zero"],
+      ["", "negative"],
+    ] as const;
+
+    for (const [value, expected] of cases) {
+      for (const props of value === undefined
+        ? [undefined, {}, {id: "ignored"}, {tone: value}]
+        : [{tone: value}]) {
+        const recipe = make({
+          slots: {base: "root", icon: "glyph"},
+          variants: {
+            tone: {false: "negative", true: "positive", 0: "zero"},
+            active: {true: "active"},
+          },
+          defaultVariants: {tone: false},
+          compoundSlots: [{slots: ["icon"], active: true, class: "lit"}],
+        });
+        const held = recipe(props);
+
+        if (typeof held === "string") throw new Error("Expected slots");
+        if (props && "tone" in props) Object.assign(props, {tone: "changed"});
+        recipe.defaultVariants.tone = true;
+
+        expect(held.base()).toBe(["root", expected].filter(Boolean).join(" "));
+        expect(held.base({active: true})).toBe(
+          ["root", value === undefined ? "positive" : expected, "active"].filter(Boolean).join(" "),
+        );
+        expect(held.icon({active: true})).toBe("glyph lit");
+      }
+    }
+  });
+
+  test("sparse calls include condition-only keys after the variant axes", () => {
+    const recipe = make({
+      slots: {base: "root", icon: "glyph"},
+      variants: {size: {sm: "small"}, tone: {light: "light"}},
+      defaultVariants: {size: "sm"},
+      compoundVariants: [{size: "sm", selected: true, class: "picked"}],
+      compoundSlots: [{slots: ["icon"], selected: true, flagged: true, class: "flag"}],
+    });
+
+    recipe({});
+    const inputs = [undefined, false, true];
+    for (const selected of inputs) {
+      for (const flagged of inputs) {
+        const props = {selected, flagged, id: "ignored"};
+        const slots = recipe(props);
+
+        if (typeof slots === "string") throw new Error("Expected slots");
+        expect(slots.base()).toBe(selected ? "root small picked" : "root small");
+        expect(slots.icon()).toBe(selected && flagged ? "glyph flag" : "glyph");
+        expect(recipe({...props, id: "another"})).toBe(slots);
+      }
+    }
+  });
+
+  test("a condition still reads an axis with an undefined option map", () => {
+    const recipe = make({
+      slots: {base: "root"},
+      variants: {active: undefined},
+      compoundVariants: [{active: true, class: "enabled"}],
+    });
+
+    recipe();
+    const result = recipe({active: true});
+
+    if (typeof result === "string") throw new Error("Expected slots");
+    expect(result.base()).toBe("root enabled");
+  });
+
+  test("an option getter cannot fill an absent default mid-computation", () => {
+    const defaults: AnyRecord = {};
+    const recipe = make({
+      slots: {base: "root"},
+      variants: {
+        active: {
+          get true() {
+            defaults.size = "lg";
+
+            return "active";
+          },
+        },
+        size: {lg: "large"},
+      },
+      defaultVariants: defaults,
+    });
+
+    recipe();
+    const before = recipe({active: true});
+    const after = recipe({active: true});
+
+    if (typeof before === "string" || typeof after === "string") throw new Error("Expected slots");
+    expect(before.base()).toBe("root active");
+    expect(after.base()).toBe("root active large");
+    delete defaults.size;
+    expect(recipe({active: true})).toBe(before);
+  });
+
+  test("a missing default stays absent from the dynamic key across a merge", () => {
+    let armed = false;
+    const recipe = make(
+      {
+        slots: {base: "root", icon: "glyph"},
+        variants: {active: {true: "active"}, size: {lg: "large"}},
+      },
+      {
+        twMerge(input) {
+          if (armed) {
+            armed = false;
+            recipe.defaultVariants.size = "lg";
+          }
+          return input;
+        },
+      },
+    );
+
+    recipe();
+    armed = true;
+    const before = recipe({active: true});
+    const after = recipe({active: true});
+
+    if (typeof before === "string" || typeof after === "string") throw new Error("Expected slots");
+    expect(before.base()).toBe("root active");
+    expect(after.base()).toBe("root active large");
+    delete recipe.defaultVariants.size;
+    expect(recipe({active: true})).toBe(before);
+  });
+
   // Compare all three-step input histories with an independent class model.
   // In particular, null as a default can select "false", while an explicit
   // null suppresses the axis. Both still satisfy a false compound condition.
@@ -239,6 +373,67 @@ describe.each(entries)("%s cache properties", (_, make) => {
       }
     },
   );
+
+  test("overrides never read inactive classes or conditions on unrelated targets", () => {
+    const fail = () => {
+      throw new Error("inactive read");
+    };
+    const recipe = make({
+      slots: {base: "root", icon: "glyph"},
+      variants: {size: {sm: "small", lg: "large"}},
+      compoundVariants: [
+        {
+          size: "lg",
+          get class() {
+            return fail();
+          },
+        },
+      ],
+      compoundSlots: [{slots: ["icon"], size: "lg", class: "lit"}],
+    });
+    const held = recipe();
+
+    if (typeof held === "string") throw new Error("Expected slots");
+    Object.defineProperty(recipe.compoundSlots[0], "size", {get: fail});
+    expect(held.base({size: "sm"})).toBe("root small");
+    expect(held.base({className: "extra"})).toBe("root extra");
+  });
+
+  test("held overrides preserve rule order across repeated live target edits", () => {
+    const lists = [[], ["base"], ["icon", "base"], ["icon", "icon"], ["base", "icon", "base"]];
+    const targets = ["label"];
+    const recipe = make(
+      {
+        slots: {base: "root", icon: "glyph", label: "other"},
+        variants: {active: {true: "on"}},
+        compoundSlots: [
+          {slots: ["base", "icon"], active: true, class: "first"},
+          ...Array.from({length: 32}, () => ({slots: ["label"], active: true, class: "unrelated"})),
+          {slots: targets, active: true, class: "hit"},
+          {slots: ["base", "icon"], active: true, class: "last"},
+        ],
+      },
+      {twMerge: false},
+    );
+    const held = recipe();
+
+    if (typeof held === "string") throw new Error("Expected slots");
+    for (const first of lists) {
+      for (const second of lists) {
+        for (const next of [first, second, first]) {
+          targets.splice(0, targets.length, ...next);
+          for (const key of ["base", "icon"]) {
+            const prefix = key === "base" ? "root on" : "glyph";
+            const hits = next.filter((target) => target === key).length;
+
+            expect(held[key]({active: true})).toBe(
+              prefix + " first" + " hit".repeat(hits) + " last",
+            );
+          }
+        }
+      }
+    }
+  });
 
   test("held overrides follow numeric and repeated targets and own enumerable classes", () => {
     const targets = [1, 1];
