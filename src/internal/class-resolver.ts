@@ -22,15 +22,16 @@ import {
   createPropsCache,
   readOwn,
   resolvePropValue,
+  slotTargets,
   UNCACHEABLE,
 } from "./cache.js";
+import {joinParts} from "./join-adapter.js";
 import {
   compileResolvedOptions,
   indexCompoundSlotsBySlot,
   invalidateCompoundClasses,
   normalizeClassValue,
   normalizeCompoundClasses,
-  normalizeCompoundSlotClasses,
   normalizeVariantOption,
 } from "./resolve-options.js";
 import {setOwn} from "./set-own.js";
@@ -53,8 +54,8 @@ const takeParts = () => {
 // If collection or merging throws, the private list is simply abandoned.
 const MAX_REUSABLE_PARTS = 256;
 
-const mergeParts = (merge: MergeAdapter, list: string[], count: number): string => {
-  const result = merge.parts(list, count);
+const mergeParts = (parts: MergeAdapter["parts"], list: string[], count: number): string => {
+  const result = parts(list, count);
 
   if (count <= MAX_REUSABLE_PARTS) {
     for (let i = 0; i < count; i++) list[i] = "";
@@ -128,10 +129,6 @@ const matchesCompoundValue = (expected: any, actual: any): boolean => {
   return false;
 };
 
-// Option key a variant resolves to when its prop is unset (its default).
-const defaultOptionKey = (defaultVariants: AnyRecord, key: string): string =>
-  toOptionKey(readOwn(defaultVariants, key));
-
 // Normalized classes of the option a variant resolves to, or "" when nothing
 // applies. Slot mode may return a per-slot map.
 const getVariantValue = (
@@ -202,16 +199,6 @@ export const matchesConditions = (
   return true;
 };
 
-export const pushCompoundClassForSlot = (result: any[], slotKey: string, classValue: any): void => {
-  if (typeof classValue === "string") {
-    if (slotKey === "base") result.push(classValue);
-  } else if (Array.isArray(classValue)) {
-    if (slotKey === "base") result.push(...classValue);
-  } else if (classValue && typeof classValue === "object" && Object.hasOwn(classValue, slotKey)) {
-    result.push(classValue[slotKey]);
-  }
-};
-
 // Append the normalized classes of every applicable variant (variants mode). Returns the new count.
 export const pushVariantClasses = (
   list: string[],
@@ -268,14 +255,13 @@ const pushCompoundClasses = (
   compounds: CompiledCompound[],
   defaultVariants: AnyRecord,
   props?: AnyRecord,
-  slotProps?: AnyRecord,
 ): number => {
   for (let i = 0; i < compounds.length; i++) {
     const compound = compounds[i];
     let classes = compound.classes;
 
     if (classes === "") continue;
-    if (!matchesConditions(compound, defaultVariants, props, slotProps)) continue;
+    if (!matchesConditions(compound, defaultVariants, props)) continue;
     // Normalized on first match only, so unused compounds cost nothing.
     if (classes === null) {
       const {revision} = compound;
@@ -289,32 +275,44 @@ const pushCompoundClasses = (
   return count;
 };
 
-const pushCompoundVariantClassesBySlot = (
+export const pushSlotCompounds = (
   list: string[],
   count: number,
   slotKey: string,
-  compoundVariants: CompiledCompound[],
+  resolved: ResolvedOptions,
   defaultVariants: AnyRecord,
   props?: AnyRecord,
   slotProps?: AnyRecord,
 ): number => {
-  for (let i = 0; i < compoundVariants.length; i++) {
-    const compoundVariant = compoundVariants[i];
-    let slotClasses = compoundVariant.slotClasses;
-
-    if (slotClasses !== null && !slotClasses[slotKey]) continue;
+  for (const compoundVariant of resolved.compiledCompoundVariants!) {
     if (!matchesConditions(compoundVariant, defaultVariants, props, slotProps)) continue;
-    // Normalized on first match only, so unused compounds cost nothing.
-    if (slotClasses === null) {
-      const {revision} = compoundVariant;
 
-      slotClasses = normalizeCompoundSlotClasses(compoundVariant.source);
-      if (revision === compoundVariant.revision) compoundVariant.slotClasses = slotClasses;
-    }
-
-    const classes = slotClasses[slotKey];
+    const classes = normalizeCompoundClasses(compoundVariant.source, slotKey);
 
     if (classes) list[count++] = classes;
+  }
+
+  if (!slotProps) {
+    return pushCompoundClasses(
+      list,
+      count,
+      resolved.compiledCompoundSlotsBySlot![slotKey] ?? EMPTY_ARRAY,
+      defaultVariants,
+      props,
+    );
+  }
+
+  // Held overrides can outlive the parent's index and normalized classes.
+  // Read live targets (including repeats) without touching either cache.
+  for (const rule of resolved.compiledCompoundSlots!) {
+    for (const target of slotTargets(rule.source.slots)) {
+      if (String(target) !== slotKey || !matchesConditions(rule, defaultVariants, props, slotProps))
+        continue;
+
+      const classes = normalizeCompoundClasses(rule.source);
+
+      if (classes) list[count++] = classes;
+    }
   }
 
   return count;
@@ -337,15 +335,10 @@ const collectConditionKeys = (
 ): ConditionKeys => {
   const conditions: ConditionKeys = Object.create(null);
 
-  for (let i = 0; i < compoundVariants.length; i++) {
-    const keys = compoundVariants[i].conditionKeys;
-
-    for (let j = 0; j < keys.length; j++) conditions[keys[j]] = 1;
-  }
-  for (let i = 0; i < compoundSlots.length; i++) {
-    const keys = compoundSlots[i].conditionKeys;
-
-    for (let j = 0; j < keys.length; j++) conditions[keys[j]] = 1;
+  for (const rules of [compoundVariants, compoundSlots]) {
+    for (const rule of rules) {
+      for (const key of rule.conditionKeys) conditions[key] = 1;
+    }
   }
 
   return conditions;
@@ -365,17 +358,13 @@ const collectPropKeys = (variantKeys: string[], conditions: ConditionKeys): stri
 
 // Own copy of the prop values passed for `keys`, taken at call time. A slot
 // result recomputes slot overrides from it, so later edits of the caller's
-// props object cannot reach a held (or cached) result. Defaults are not
-// copied; they stay live like on every other path.
-const snapshotProps = (props: AnyRecord | undefined, keys: string[]): AnyRecord | undefined => {
-  if (props == null) return undefined;
+// props object cannot reach a held (or cached) result. Only read defaults
+// for axes the caller omitted.
+const snapshotProps = (props: AnyRecord, keys: string[], explicit?: AnyRecord): AnyRecord => {
+  const snapshot: AnyRecord = Object.create(null);
 
-  let snapshot: AnyRecord | undefined;
-
-  for (let i = 0; i < keys.length; i++) {
-    const value = readOwn(props, keys[i]);
-
-    if (value !== undefined) (snapshot ??= Object.create(null))[keys[i]] = value;
+  for (const key of keys) {
+    if (explicit?.[key] === undefined) snapshot[key] = readOwn(props, key);
   }
 
   return snapshot;
@@ -444,7 +433,7 @@ const createPlainResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
       const list = takeParts();
 
       list[0] = baseClasses;
-      core = mergeParts(merge, list, baseClasses ? 1 : 0);
+      core = mergeParts(merge.parts, list, baseClasses ? 1 : 0);
     }
 
     return mergeOverride(core, props);
@@ -452,7 +441,7 @@ const createPlainResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
 };
 
 type SlotsResult = Record<string, (slotProps?: AnyRecord) => string>;
-type ClassComputer = (propsRef?: AnyRecord, slotProps?: AnyRecord) => string;
+type ClassComputer = (propsRef?: AnyRecord, defaults?: AnyRecord, slotProps?: AnyRecord) => string;
 
 export const hasVariantOverride = (slotProps: AnyRecord): boolean => {
   for (const key in slotProps) {
@@ -478,6 +467,7 @@ const createRecipeResolver = (resolved: ResolvedOptions, merge: MergeAdapter): R
   let propKeys: string[] | null = null;
   let compoundsGuard: CompoundsGuard | null = null;
   let cold = true;
+  // A nested publication or invalidation supersedes an in-flight miss.
   let revision = 0;
   let cache: ReturnType<typeof createPropsCache<RuntimeResult>> | null = null;
   let staticResult: RuntimeResult | null = null;
@@ -491,12 +481,15 @@ const createRecipeResolver = (resolved: ResolvedOptions, merge: MergeAdapter): R
   const getPropKeys = (): string[] =>
     (propKeys ??= collectPropKeys(variantKeys, getConditionKeys()));
 
+  // Gather every slot before an injected merger can edit another slot's inputs.
+  const deferMerge = keys.length > 1 && typeof resolved.config.twMerge === "function";
+
   const createComputer = (slotKey?: string): ClassComputer => {
     let source: unknown;
     let slotClasses = "";
     let reading = false;
 
-    return (props, slotProps) => {
+    return (props, defaults = defaultVariants, slotProps) => {
       if (slotKey !== undefined && !reading) {
         const next = slots[slotKey];
 
@@ -522,9 +515,9 @@ const createRecipeResolver = (resolved: ResolvedOptions, merge: MergeAdapter): R
 
       if (classes) list[count++] = classes;
       if (slotKey === undefined) {
-        count = pushVariantClasses(list, count, variants, defaultVariants, props);
+        count = pushVariantClasses(list, count, variants, defaults, props);
         if (compoundVariants.length) {
-          count = pushCompoundClasses(list, count, compoundVariants, defaultVariants, props);
+          count = pushCompoundClasses(list, count, compoundVariants, defaults, props);
         }
       } else {
         count = pushVariantClassesBySlot(
@@ -532,53 +525,38 @@ const createRecipeResolver = (resolved: ResolvedOptions, merge: MergeAdapter): R
           count,
           slotKey,
           variants,
-          defaultVariants,
+          defaults,
           props,
           slotProps,
         );
         if (hasCompounds) {
-          count = pushCompoundVariantClassesBySlot(
-            list,
-            count,
-            slotKey,
-            compoundVariants,
-            defaultVariants,
-            props,
-            slotProps,
-          );
-          count = pushCompoundClasses(
-            list,
-            count,
-            resolved.compiledCompoundSlotsBySlot![slotKey] ?? EMPTY_ARRAY,
-            defaultVariants,
-            props,
-            slotProps,
-          );
+          count = pushSlotCompounds(list, count, slotKey, resolved, defaults, props, slotProps);
         }
       }
 
-      return mergeParts(merge, list, count);
+      return mergeParts(deferMerge && !slotProps ? joinParts : merge.parts, list, count);
     };
   };
 
   const createSlotsComputer = () => {
     const computers = keys.map((key) => createComputer(key));
 
-    return (props?: AnyRecord): SlotsResult => {
+    return (props?: AnyRecord, defaults?: AnyRecord): SlotsResult => {
+      // Only dynamic misses already have a private props snapshot.
+      const values = defaults || !props ? props : snapshotProps(props, getPropKeys());
       const result: SlotsResult = {};
-      // Held slot functions keep the parent's values, not the caller's object.
-      const values = snapshotProps(props, getPropKeys());
+      const joined = deferMerge ? computers.map((compute) => compute(values, defaults)) : null;
 
       resolved.debugSlotProps?.set(result, values);
       for (let i = 0; i < keys.length; i++) {
         const compute = computers[i];
-        const core = compute(values);
+        const core = joined ? merge.parts([joined[i]], 1) : compute(values, defaults);
 
         setOwn(result, keys[i], (slotProps?: AnyRecord) => {
           if (slotProps == null) return core;
 
           return mergeOverride(
-            hasVariantOverride(slotProps) ? compute(values, slotProps) : core,
+            hasVariantOverride(slotProps) ? compute(values, defaultVariants, slotProps) : core,
             slotProps,
           );
         });
@@ -629,23 +607,36 @@ const createRecipeResolver = (resolved: ResolvedOptions, merge: MergeAdapter): R
   // One snapshot per static miss. Each axis contributes its default, option
   // key and raw option. Extra condition defaults and slot sources follow.
   // Keep the snapshot local across getters that may reenter this recipe.
-  const isStaticFresh = (snapshot: unknown[], propNames: string[]): boolean => {
+  const readStatic = (snapshot: unknown[], propNames: string[], capture: boolean): boolean => {
     let cursor = 0;
 
     for (let i = 0; i < variants.length; i++) {
       const variant = variants[i];
+      const value = readOwn(defaultVariants, variant.key);
 
-      if (defaultVariants[variant.key] !== snapshot[cursor++]) return false;
-      const key = snapshot[cursor++] as string;
-      const value = snapshot[cursor++];
+      if (capture) {
+        const key = toOptionKey(value);
 
-      if (!variant.isEmpty && variant.values[key] !== value) return false;
+        snapshot.push(value, key, variant.isEmpty ? undefined : variant.values[key]);
+      } else {
+        if (value !== snapshot[cursor++]) return false;
+        const key = snapshot[cursor++] as string;
+        const raw = snapshot[cursor++];
+
+        if (!variant.isEmpty && variant.values[key] !== raw) return false;
+      }
     }
     for (let i = variants.length; i < propNames.length; i++) {
-      if (defaultVariants[propNames[i]] !== snapshot[cursor++]) return false;
+      const value = readOwn(defaultVariants, propNames[i]);
+
+      if (capture) snapshot.push(value);
+      else if (value !== snapshot[cursor++]) return false;
     }
     for (let i = 0; i < keys.length; i++) {
-      if (slots[keys[i]] !== snapshot[cursor++]) return false;
+      const value = slots[keys[i]];
+
+      if (capture) snapshot.push(value);
+      else if (value !== snapshot[cursor++]) return false;
     }
 
     return true;
@@ -654,28 +645,19 @@ const createRecipeResolver = (resolved: ResolvedOptions, merge: MergeAdapter): R
   const getStaticResult = (): RuntimeResult => {
     const start = revision;
     const previous = staticResult;
+    const names = getPropKeys();
 
-    if (previous !== null && isStaticFresh(staticSnapshot, propKeys!)) return previous;
+    if (previous !== null && readStatic(staticSnapshot, names, false) && previous === staticResult)
+      return previous;
 
-    const result = compute();
+    // A merge callback can change defaults, options or slots before returning.
     const snapshot: unknown[] = [];
-    const propNames = getPropKeys();
 
-    for (let i = 0; i < variants.length; i++) {
-      const variant = variants[i];
-      const key = defaultOptionKey(defaultVariants, variant.key);
-
-      snapshot.push(
-        defaultVariants[variant.key],
-        key,
-        variant.isEmpty ? undefined : variant.values[key],
-      );
-    }
-    for (let i = variants.length; i < propNames.length; i++)
-      snapshot.push(defaultVariants[propNames[i]]);
-    for (let i = 0; i < keys.length; i++) snapshot.push(slots[keys[i]]);
+    readStatic(snapshot, names, true);
+    const result = compute();
 
     if (start === revision) {
+      revision++;
       staticSnapshot = snapshot;
       staticResult = result;
     }
@@ -683,18 +665,24 @@ const createRecipeResolver = (resolved: ResolvedOptions, merge: MergeAdapter): R
     return result;
   };
 
-  const getDynamicResult = (props?: AnyRecord): RuntimeResult => {
-    // A nested invalidation detaches this particular cache, including during
-    // reads of prop getters in get/set. Never write into a newer generation.
+  const getDynamicResult = (props: AnyRecord): RuntimeResult => {
+    const start = revision;
     const active = (cache ??= createPropsCache<RuntimeResult>(getPropKeys()));
     const cached = active.get(defaultVariants, props);
 
     if (cached === UNCACHEABLE) return compute(props);
     if (cached !== CACHE_MISS) return cached;
 
-    const result = compute(props);
+    // Resolve and publish against the same inputs even when merge reenters.
+    const names = propKeys!;
+    const values = snapshotProps(props, names);
+    const defaults = snapshotProps(defaultVariants, names, values);
+    const result = compute(values, defaults);
 
-    if (cache === active) active.set(defaultVariants, props, result);
+    if (start === revision) {
+      revision++;
+      active.set(defaults, values, result);
+    }
 
     return result;
   };
@@ -726,7 +714,7 @@ const createRecipeResolver = (resolved: ResolvedOptions, merge: MergeAdapter): R
       uncached || normalizing
         ? compute(props)
         : kind === DYNAMIC
-          ? getDynamicResult(props)
+          ? getDynamicResult(props!)
           : getStaticResult();
 
     // Parent overrides never reach a slot.

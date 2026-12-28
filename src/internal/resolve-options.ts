@@ -119,44 +119,30 @@ const foldParents = (parents: RuntimeComponent[]): RecipeFields => {
 export const normalizeClassValue = (value: unknown): string =>
   value ? normalizeClassString(joinClassValue(value as Parameters<typeof joinClassValue>[0])) : "";
 
+// A slot override can observe a different rule than the last parent call.
+// Read only this slot's value, without building or sharing a normalized map.
+const compoundClass = (value: unknown, slotKey?: string): string => {
+  if (slotKey === undefined) return normalizeClassValue(value);
+  if (typeof value === "string" || Array.isArray(value)) {
+    return slotKey === "base" ? normalizeClassValue(value) : "";
+  }
+
+  return value &&
+    typeof value === "object" &&
+    Object.prototype.propertyIsEnumerable.call(value, slotKey)
+    ? normalizeClassValue((value as AnyRecord)[slotKey])
+    : "";
+};
+
 // `class` + `className` of a compound as one string.
-export const normalizeCompoundClasses = (source: AnyRecord): string => {
-  const first = normalizeClassValue(source.class);
-  const second = normalizeClassValue(source.className);
+export const normalizeCompoundClasses = (source: AnyRecord, slotKey?: string): string => {
+  const first = compoundClass(source.class, slotKey);
+  const second = compoundClass(source.className, slotKey);
 
   if (!first) return second;
   if (!second) return first;
 
   return first + " " + second;
-};
-
-const appendSlotClasses = (target: SlotClassMap, slotKey: string, classes: string): void => {
-  if (!classes) return;
-
-  const existing = target[slotKey];
-
-  target[slotKey] = existing ? existing + " " + classes : classes;
-};
-
-// Per-slot `class` / `className` of a compound. Strings and arrays belong to
-// the `base` slot; an object spreads over its slot keys.
-export const normalizeCompoundSlotClasses = (source: AnyRecord): SlotClassMap => {
-  const target: SlotClassMap = Object.create(null);
-  const values = [source.class, source.className];
-
-  for (let i = 0; i < values.length; i++) {
-    const value = values[i];
-
-    if (typeof value === "string" || Array.isArray(value)) {
-      appendSlotClasses(target, "base", normalizeClassValue(value));
-    } else if (value && typeof value === "object") {
-      for (const slotKey of Object.keys(value)) {
-        appendSlotClasses(target, slotKey, normalizeClassValue(value[slotKey]));
-      }
-    }
-  }
-
-  return target;
 };
 
 const compileVariants = (variants: AnyRecord, variantKeys: string[]): CompiledVariant[] => {
@@ -222,7 +208,6 @@ export const invalidateCompoundClasses = (
   for (let i = 0; i < compoundVariants.length; i++) {
     compoundVariants[i].revision++;
     compoundVariants[i].classes = null;
-    compoundVariants[i].slotClasses = null;
   }
 
   for (let i = 0; i < compoundSlots.length; i++) {
@@ -246,7 +231,7 @@ const compileCompounds = (rules: unknown, slotMode: boolean): CompiledCompound[]
         conditionKeys.push(key);
       }
     }
-    result.push({conditionKeys, source, revision: 0, classes: null, slotClasses: null});
+    result.push({conditionKeys, source, revision: 0, classes: null});
   }
 
   return result;

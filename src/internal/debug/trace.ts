@@ -12,13 +12,12 @@ import {
   getCompleteProps,
   hasVariantOverride,
   matchesConditions,
-  pushCompoundClassForSlot,
+  pushSlotCompounds,
   pushVariantClasses,
   pushVariantClassesBySlot,
 } from "../class-resolver.js";
 import {compileResolvedOptions} from "../resolve-options.js";
 
-const EMPTY_COMPOUND_SLOTS: never[] = [];
 const WHITESPACE = /\s+/;
 
 // What one invocation resolved, per layer. Shaped for the reporter, not for consumers.
@@ -184,34 +183,9 @@ export const traceSlot = (
   }
 
   const compounds: string[] = [];
-  const compiledCompoundVariants = resolved.compiledCompoundVariants!;
-  const collected: any[] = [];
 
-  for (let i = 0; i < compiledCompoundVariants.length; i++) {
-    const compound = compiledCompoundVariants[i];
-
-    if (!matchesConditions(compound, defaultVariants, props, slotProps)) continue;
-
-    collected.length = 0;
-    pushCompoundClassForSlot(collected, slotKey, compound.source.class);
-    pushCompoundClassForSlot(collected, slotKey, compound.source.className);
-
-    const applied = cx(collected);
-
-    if (applied) compounds.push(applied);
-  }
-
-  const compoundSlots = resolved.compiledCompoundSlotsBySlot?.[slotKey] ?? EMPTY_COMPOUND_SLOTS;
-
-  for (let i = 0; i < compoundSlots.length; i++) {
-    const compoundSlot = compoundSlots[i];
-
-    if (!matchesConditions(compoundSlot, defaultVariants, props, slotProps)) continue;
-
-    const applied = cx(compoundSlot.source.class, compoundSlot.source.className);
-
-    if (applied) compounds.push(applied);
-  }
+  // Tracing must never populate the parent's compound cache.
+  pushSlotCompounds(compounds, 0, slotKey, resolved, defaultVariants, props, slotProps ?? {});
 
   return buildTrace(
     completeProps,
