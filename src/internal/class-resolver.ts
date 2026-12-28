@@ -120,7 +120,9 @@ const getVariantValue = (
 ): NormalizedOption => {
   if (variant.isEmpty) return "";
 
-  const variantProp = readOwn(slotProps, variant.key) ?? readOwn(props, variant.key);
+  const slotProp = readOwn(slotProps, variant.key);
+  // Only `undefined` falls back to props, so a slot-level `null` drops the variant.
+  const variantProp = slotProp !== undefined ? slotProp : readOwn(props, variant.key);
 
   if (variantProp === null) return "";
 
