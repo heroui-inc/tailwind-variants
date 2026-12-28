@@ -48,24 +48,66 @@ test("rejects shared cores in the two-override SSR workload", () => {
   ).toThrow("Expected an isolated override core");
 });
 
-test("slot overrides reuse the parent and inherit its intent on the icon", () => {
-  const slots = tv.tv(slotsConfig)(hotSlotsProps);
-  const base = vi.fn(slots.base);
-  const icon = vi.fn(slots.icon);
-  const parent = vi.fn(() => ({base, icon}));
-  const row = scenarios.find((scenario) => scenario.id === "invocation/slot-overrides");
-  const task = row.createTask({createSlots: () => parent});
+test.each([
+  ["lifecycle/slots", [{}]],
+  ["lifecycle/slots-omitted", []],
+])("%s constructs a fresh component and reads all slots per call", (id, args) => {
+  const slots = {base: vi.fn(), icon: vi.fn(), label: vi.fn()};
+  const parent = vi.fn(() => slots);
+  const createSlots = vi.fn(() => parent);
+  const task = scenarios.find((row) => row.id === id).createTask({createSlots});
 
+  expect(createSlots).not.toHaveBeenCalled();
   task();
   task();
-  expect(parent).toHaveBeenCalledTimes(1);
-  expect(parent).toHaveBeenCalledWith(hotSlotsProps);
-  expect(base).toHaveBeenCalledTimes(2);
-  expect(base).toHaveBeenCalledWith({intent: "primary", size: "md", disabled: false});
-  expect(icon).toHaveBeenCalledTimes(2);
-  expect(icon.mock.calls[0][0]).toStrictEqual({intent: undefined, size: "sm", disabled: false});
-  expect(icon.mock.results[0].value).toBe("shrink-0 text-gray-500 size-3");
+  expect(createSlots.mock.calls).toEqual([[slotsConfig], [slotsConfig]]);
+  expect(parent.mock.calls).toStrictEqual([args, args]);
+  if (args.length) expect(parent.mock.calls[0][0]).not.toBe(parent.mock.calls[1][0]);
+  for (const slot of Object.values(slots)) expect(slot).toHaveBeenCalledTimes(2);
 });
+
+test.each(["invocation/slot-overrides", "invocation/slot-overrides-many"])(
+  "%s reuses the parent and inherits its intent on the icon",
+  (id) => {
+    const row = scenarios.find((scenario) => scenario.id === id);
+    const createSlots = vi.fn((config) => {
+      const component = tv.tv(config);
+
+      return vi.fn((props) => {
+        const slots = component(props);
+
+        return {base: vi.fn(slots.base), icon: vi.fn(slots.icon)};
+      });
+    });
+    const task = row.createTask({createSlots});
+
+    expect(createSlots).toHaveBeenCalledTimes(1);
+    const [config] = createSlots.mock.calls[0];
+    const parent = createSlots.mock.results[0].value;
+
+    expect(parent).toHaveBeenCalledTimes(1);
+    const {base, icon} = parent.mock.results[0].value;
+
+    if (id.endsWith("-many")) {
+      const extra = config.compoundSlots.slice(slotsConfig.compoundSlots.length);
+
+      expect(extra).toHaveLength(32);
+      expect(extra.every((rule) => rule.slots.length === 1 && rule.slots[0] === "label")).toBe(
+        true,
+      );
+    } else expect(config).toBe(slotsConfig);
+
+    task();
+    task();
+    expect(parent).toHaveBeenCalledTimes(1);
+    expect(parent).toHaveBeenCalledWith(hotSlotsProps);
+    expect(base).toHaveBeenCalledTimes(2);
+    expect(base).toHaveBeenCalledWith({intent: "primary", size: "md", disabled: false});
+    expect(icon).toHaveBeenCalledTimes(2);
+    expect(icon.mock.calls[0][0]).toStrictEqual({intent: undefined, size: "sm", disabled: false});
+    expect(icon.mock.results[0].value).toBe("shrink-0 text-gray-500 size-3");
+  },
+);
 
 test.each([1, 2])(
   "rejects a build that drops null only on the first %i calls with null",

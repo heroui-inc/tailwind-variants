@@ -166,9 +166,15 @@ disable ANSI.
 - Variant-matrix throughput is batches per second, with five calls in each batch.
 - "Invoke hot" (`invocation/hot-same-props`) and "Invoke slots hot" (`invocation/slots-hot`)
   call a pre-created component with one stable props object.
+- `lifecycle/slots` passes a fresh `{}` to the parent. `lifecycle/slots-omitted`
+  omits the argument. Both create a recipe, invoke the parent once and read base,
+  icon and label. The pair isolates the cost of handling empty props.
 - "Override slot variants" (`invocation/slot-overrides`) measures two slot calls per batch on
   a held parent result. The base overrides all three axes. The icon changes size and disabled
   while inheriting the parent's intent through an explicit `undefined`.
+  `invocation/slot-overrides-many` repeats those calls with 32 additional
+  `compoundSlots` rules targeting only the label. Their target lists remain
+  mutable. Both rows must return identical base and icon classes.
 - "Invoke null vs default" (`invocation/null-default`) alternates an explicit `null` and an
   omitted prop in each two-call batch. Only builds that keep their outputs distinct after
   warmup participate. Older builds can incorrectly reuse the default classes.

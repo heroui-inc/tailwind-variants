@@ -49,6 +49,7 @@ export const batches = {
     "invocation/compound-object": 16,
     "invocation/compound-nested": 8,
     "invocation/slot-overrides": 8,
+    "invocation/slot-overrides-many": 8,
     "invocation/null-default": 8,
   },
   utilities: {

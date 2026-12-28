@@ -22,6 +22,7 @@ import {
   iconOverride,
   manyCompoundsConfig,
   manyCompoundsProps,
+  manySlotTargetsConfig,
   multiExtendChildConfig,
   multiExtendProps,
   nullDefaultConfig,
@@ -281,6 +282,19 @@ export const scenarios = [
     },
   },
   {
+    ...metadata("lifecycle/slots-omitted"),
+    createTask(adapter) {
+      return () => {
+        const component = adapter.createSlots(slotsConfig);
+        const slots = component();
+
+        consume(slots.base());
+        consume(slots.icon());
+        consume(slots.label());
+      };
+    },
+  },
+  {
     ...metadata("invocation/slots"),
     createTask(adapter) {
       const component = adapter.createSlots(slotsConfig);
@@ -515,17 +529,20 @@ export const scenarios = [
       return () => callUniqueClassNameBatch(adapter, component, counter);
     },
   },
-  {
-    ...metadata("invocation/slot-overrides"),
+  ...[
+    ["invocation/slot-overrides", slotsConfig],
+    ["invocation/slot-overrides-many", manySlotTargetsConfig],
+  ].map(([id, config]) => ({
+    ...metadata(id),
     createTask(adapter) {
-      const slots = adapter.createSlots(slotsConfig)(hotSlotsProps);
+      const slots = adapter.createSlots(config)(hotSlotsProps);
 
       return () => {
         consume(slots.base(baseOverride));
         consume(slots.icon(iconOverride));
       };
     },
-  },
+  })),
   {
     ...metadata("invocation/null-default"),
     createTask(adapter) {
@@ -578,8 +595,8 @@ const slotOutputsFor = (adapter, options) => {
   });
 };
 
-const slotOverrideOutputsFor = (adapter) => {
-  const slots = adapter.createSlots(slotsConfig)(hotSlotsProps);
+const slotOverrideOutputsFor = (adapter, config) => {
+  const slots = adapter.createSlots(config)(hotSlotsProps);
 
   return [slots.base(baseOverride), slots.icon(iconOverride)];
 };
@@ -644,12 +661,31 @@ export const assertEquivalentOutputs = (adapters) => {
       `${adapter.id} lite + injected twMerge outputs differ from the default entry.`,
     );
   }
+  for (const adapter of [tv, released]) {
+    const omitted = adapter.createSlots(slotsConfig)();
+    const empty = adapter.createSlots(slotsConfig)({});
+
+    assert.deepEqual(
+      [omitted.base(), omitted.icon(), omitted.label()],
+      [empty.base(), empty.icon(), empty.label()],
+      "Omitting slot props must match an empty props object.",
+    );
+  }
   assert.deepEqual(slotOutputsFor(tv), slotOutputsFor(released), "TV slots outputs differ.");
+  const expectedOverrides = slotOverrideOutputsFor(tv, slotsConfig);
+
   assert.deepEqual(
-    slotOverrideOutputsFor(tv),
-    slotOverrideOutputsFor(released),
+    expectedOverrides,
+    slotOverrideOutputsFor(released, slotsConfig),
     "TV slot override outputs differ.",
   );
+  for (const adapter of [tv, released]) {
+    assert.deepEqual(
+      slotOverrideOutputsFor(adapter, manySlotTargetsConfig),
+      expectedOverrides,
+      "Label-only rules changed the base or icon override.",
+    );
+  }
   assert.deepEqual(
     slotOutputsFor(tv, {twMerge: false}),
     slotOutputsFor(released, {twMerge: false}),

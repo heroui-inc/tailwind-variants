@@ -85,6 +85,16 @@ export const slotsConfig = {
   },
 };
 
+// Keep the measured base/icon work identical while increasing the number
+// of mutable target lists that a held override might need to inspect.
+export const manySlotTargetsConfig = {
+  ...slotsConfig,
+  compoundSlots: [
+    ...slotsConfig.compoundSlots,
+    ...Array.from({length: 32}, (_, i) => ({slots: ["label"], size: "sm", class: "label-" + i})),
+  ],
+};
+
 export const slotsProps = [
   {},
   {intent: "primary", disabled: true},
