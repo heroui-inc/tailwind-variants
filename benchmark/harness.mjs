@@ -47,11 +47,13 @@ const measureEntrySize = (entryPath) => {
 const importOptionalDist = async (distPath) =>
   existsSync(distPath) ? importDist(distPath) : undefined;
 
-export const loadImplementations = async () => {
+export const loadImplementations = async (versions = {}, duplicateDir) => {
   const packageJson = readJson(path.join(repoRoot, "package.json"));
-  const released = installReleasedTV();
-  const cva = installLatestCVA();
-  const cn = installLatestCn();
+  const released = duplicateDir
+    ? {distPath: path.join(duplicateDir, "index.js"), version: packageJson.version}
+    : installReleasedTV(versions.released);
+  const cva = installLatestCVA(versions.cva);
+  const cn = installLatestCn(versions.cn);
   const tvDistPath = path.join(repoRoot, "dist", "index.js");
   const tvModule = await importDist(tvDistPath);
   const tvConfigModule = await importOptionalDist(path.join(repoRoot, "dist", "config-entry.js"));
@@ -71,6 +73,9 @@ export const loadImplementations = async () => {
   const cvaModule = await importDist(cva.entryPath);
   const cnModule = await importDist(cn.entryPath);
 
+  if (duplicateDir && (tvModule.tv === releasedModule.tv || tvModule.cn === releasedModule.cn)) {
+    throw new Error("A/A requires separate TV module graphs");
+  }
   if (!isTVModule(tvModule) || !isTVModule(releasedModule)) {
     throw new TypeError(
       "TV benchmark implementations must export tv(), cx(), cn(), and cnMerge().",
@@ -146,6 +151,9 @@ export const loadImplementations = async () => {
   return {variants, utilities};
 };
 
+// Keep the timed call site identical for both TV builds and CVA.
+const invoke = (component, props) => component(props);
+
 export const createAdapter = (implementation) => {
   if (implementation.kind === "tv") {
     const {module, configModule, liteModule, mergeModule} = implementation;
@@ -171,9 +179,7 @@ export const createAdapter = (implementation) => {
         return tvFor(options)(config, options);
       },
       createLite: liteTV ? (config) => liteTV(config) : undefined,
-      invoke(component, props) {
-        return component(props);
-      },
+      invoke,
       join(inputs) {
         return module.cx(...inputs);
       },
@@ -204,9 +210,7 @@ export const createAdapter = (implementation) => {
     create(config, options) {
       return prepare(config, options)();
     },
-    invoke(component, props) {
-      return component(props);
-    },
+    invoke,
     join(inputs) {
       return cx(...inputs);
     },

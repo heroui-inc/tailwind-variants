@@ -6,6 +6,9 @@ The structure follows the useful parts of CVA's benchmark system while adding TV
 coverage for slots, `extend` (single and multi-parent), custom Tailwind Merge configuration,
 and `cnMerge`.
 
+Use the full suite for PR comparisons. Confirm a direction on the same machine
+before drawing conclusions. Check the individual processes for rows marked `review`.
+
 ## Commands
 
 ```sh
@@ -23,15 +26,70 @@ BENCHMARK_RESULTS_PATH=benchmark-results.json pnpm benchmark
 from the delta columns, and flags the run as `[UNRELIABLE]` in the output. Quick runs are for
 iteration and CI smoke checks only, never for claims.
 
-Additional flags:
+Explicit `--time <ms>`, `--warmup <ms>` and `--rounds <n>` override the defaults in any
+argument order, including with `--quick`. The quick warning still applies.
 
-- `--time <ms>` / `--warmup <ms>` override the per-task measure / warmup time.
-- `--rounds <n>` overrides the number of measurement rounds per task (default 3); the median
-  round is reported.
+### Focused runs
 
-Each run queries npm for the latest published `tailwind-variants`,
-`class-variance-authority`, and `cn` (shadcn-ui/cn), caches those exact packages in the system
-temporary directory, and runs two suites in order:
+Use exact IDs from [variants](./metadata.mjs) or [utilities](./utility-metadata.mjs).
+For repeated measurements of the same build, run `pnpm build` once and then use
+`node --expose-gc benchmark/run.mjs` in place of `pnpm benchmark`.
+
+```sh
+pnpm benchmark --suite variants --scenario invocation/null-default
+pnpm benchmark --suite variants --scenario invocation/compound-retarget,invocation/compound-class-edit
+pnpm benchmark --suite utilities --scenario utilities/cn-stable-args,utilities/cn-merge
+```
+
+- Pass one comma-separated list. The suite disambiguates IDs such as `utilities/cn-merge`.
+  Unknown or empty IDs fail before package lookup. Repeated IDs run once in suite order.
+- Filtering skips timing only. Setup checks, capability gates and the selected suite's
+  equivalence checks still run. Custom merge stays last. Utilities still run merge parity
+  after timing. The optional interop suite runs as a whole.
+- The terminal marks the run `[PARTIAL]` and omits verdicts. JSON sets `partial: true`
+  and records the selection in `options.scenarios`. Use an unused `--json-out` path.
+  Focused runs ignore `BENCHMARK_RESULTS_PATH` to protect the full report.
+- Compare only matching selections, timing settings, order and measurement versions.
+  Skipping measurements changes JIT and heap history. Use the full default command
+  on the final candidate for PR results.
+
+### Repeatability and order
+
+```sh
+pnpm benchmark --suite variants --scenario invocation/null-default --aa --json-out /tmp/tv-aa.json
+pnpm benchmark --suite variants --scenario invocation/extend-multi --control
+pnpm benchmark --suite variants --scenario invocation/compound-retarget --alternate --rounds 4
+```
+
+`--aa` repeats the focused selection twice, using independent processes. Keep the
+build unchanged. The runner checks a digest of the built JavaScript around both runs.
+The JSON contains both reports in `runs` and the change in current TV throughput
+(second relative to first) in `drift[].changePercent`. Repeat pairs before interpreting
+a small change. Within-window error cannot measure process-to-process drift.
+
+`--control` places a byte-identical copy of the current build in the release
+slot with separate module instances and caches. Use it on a focused selection
+or both suites with default settings. Compare the two TV columns. A difference
+here can come from execution order or measurement noise even with identical
+code. A focused run cannot reproduce the entire suite's JIT and cache history.
+JSON retains the `released` key and marks these reports `options.control: true`
+and `partial: true`. They cannot overwrite a normal results file.
+
+`--alternate` reverses each scheduled order, including the first. By default each
+process already runs opposing orders. Use matching settings for repeat runs.
+
+When a release lacks a capability such as explicit null, the released cell stays blank.
+For a local comparison, use identical harnesses, dependencies and selections for the base
+and candidate builds. Measure fresh processes in base, candidate, candidate, base order.
+Label this comparison with the base commit. Report only absolute throughput if neither
+reference can execute the workload correctly.
+
+### Published baselines
+
+Each standard invocation resolves the latest published `tailwind-variants`,
+`class-variance-authority` and `cn` (shadcn-ui/cn) once. All workers use
+the same versions and verify the installed packages in the temporary cache. The full
+command runs the following suites in order.
 
 ### Suite 1 · variants
 
@@ -67,16 +125,33 @@ repeated calls even after warmup.
 The npm registry must be reachable even when packages are already cached, so the cache cannot
 silently turn a stale release into the baseline.
 
-Each suite prints a comparison table. Throughput uses compact human-readable units such as
-`2.5M`, while relative margin of error and current-to-reference deltas remain visible. The summary
-counts improvements and regressions against the released TV baseline. Terminal output uses green
-for improvements, red for regressions, yellow for noise, and distinct colors for each implementation;
-set `NO_COLOR=1` to disable ANSI colors.
+The headline rate is total logical operations divided by total measured time. A
+positive delta means higher TV throughput. Compute each process's contrast by averaging
+the two log throughput ratios (TV over reference), take the median of the three
+process means and convert back with `100 * expm1(median)`. This paired delta can differ
+from the ratio of the displayed rates. Report both throughputs, paired delta and
+baseline version. Time changes are reciprocal. For example, 100 to 125 ops/s is +25%
+throughput and 10 to 8 ms/op is −20% time.
 
-Report the release version and both throughputs side by side. The displayed delta is
-`(current ops/s / released ops/s - 1) × 100%`, so a positive number means higher throughput.
-If reporting time per operation separately, label its units and compute the change from the
-reciprocal rates. For example, 100 to 125 ops/s is +25% throughput and 10 to 8 ms/op is −20% time.
+The ±5% band is a practical comparison threshold. It has no statistical
+significance guarantee. Read the labels as follows.
+
+- `noise` means all three paired process deltas fall within ±5%.
+- `faster` or `slower` requires all three to exceed 5% in the same direction.
+  To compare ratios consistently across libraries, the largest process
+  throughput ratio divided by the smallest must also stay within 1.05 / 0.95.
+  For example, ratios of 4.0× and 4.2× differ by 5% in relative terms.
+- `review` means the processes disagree, the ratios vary too widely, the
+  schedule is incomplete or timing is unreliable. The table shows the reason.
+  For example, `review (spread)` means the direction agrees but its magnitude
+  varies too much. Inspect `comparisons[].reason` and `processDeltas` in JSON.
+
+A `!` marks a timer warning or an unbatched operation under 1 µs. Tinybench
+can report `zero-mad` when many positive durations are identical. Keep those
+windows in the calculation. Accept a label only if the affected batches average
+at least 1 µs each, two other processes have clean pairs and all three meet
+the same rule above. Other timer issues require review. Use `NO_COLOR=1` to
+disable ANSI.
 
 ## Measurement rules
 
@@ -91,6 +166,18 @@ reciprocal rates. For example, 100 to 125 ops/s is +25% throughput and 10 to 8 m
 - Variant-matrix throughput is batches per second, with five calls in each batch.
 - "Invoke hot" (`invocation/hot-same-props`) and "Invoke slots hot" (`invocation/slots-hot`)
   call a pre-created component with one stable props object.
+- `lifecycle/slots` passes a fresh `{}` to the parent. `lifecycle/slots-omitted`
+  omits the argument. Both create a recipe, invoke the parent once and read base,
+  icon and label. The pair isolates the cost of handling empty props.
+- "Override slot variants" (`invocation/slot-overrides`) measures two slot calls per batch on
+  a held parent result. The base overrides all three axes. The icon changes size and disabled
+  while inheriting the parent's intent through an explicit `undefined`.
+  `invocation/slot-overrides-many` repeats those calls with 32 additional
+  `compoundSlots` rules targeting only the label. Their target lists remain
+  mutable. Both rows must return identical base and icon classes.
+- "Invoke null vs default" (`invocation/null-default`) alternates an explicit `null` and an
+  omitted prop in each two-call batch. Only builds that keep their outputs distinct after
+  warmup participate. Older builds can incorrectly reuse the default classes.
 - "Invoke hot + new className" (`invocation/hot-fresh-classname`) passes a new `className`
   string with the same text on every call, the React render shape.
 - "Invoke SSR (unique className)" (`invocation/unique-classname`) passes a never-repeating
@@ -112,24 +199,27 @@ reciprocal rates. For example, 100 to 125 ops/s is +25% throughput and 10 to 8 m
 - Scenarios that pass `twMergeConfig` run through `dist/config-entry.js` when the build has it;
   older builds serve them from `dist/index.js`.
 - TV-only features are not presented as direct CVA comparisons.
-- The default measurement is 1,000 ms after a 200 ms warmup, repeated for 3 rounds per
-  task. The median round is reported, so a single noisy window (GC pause, scheduler jitter)
-  cannot dominate the result.
-- Each suite runs in its own child process (`--suite variants` / `--suite utilities`). The
-  default run spawns both and prints only the tables. JSON is written only with
-  `--json-out <path>` or `BENCHMARK_RESULTS_PATH`. Running both suites in one process let the
-  variants suite depress the utilities rows through GC pressure.
-- Each task runs in a fresh `Bench`, and a garbage collection is forced before every task
-  (`node --expose-gc`). This isolates one measurement window from allocations left behind by
-  the previous task.
-- The timer overhead is calibrated with `calibrateTimerOverhead` and subtracted from each
-  task's mean latency (the same correction as tinybench's `subtractTimerOverhead`, applied at
-  the aggregate level). Subtracting per sample instead would clamp most samples to zero for
-  tasks whose latency is close to the overhead, inflating reported throughput by orders of
-  magnitude. The correction is only applied when a task's mean latency is comfortably above
-  the overhead.
-- Differences within ±5% should be treated as noise and confirmed with repeated runs on the
-  same machine.
+- Each suite uses three fresh sequential processes with two rounds each. A three-way
+  comparison runs ABC/CBA, BCA/ACB and CAB/BAC. Two implementations run in both
+  orders per process. Each scenario finishes both rounds before the next one starts.
+  Task state persists within each process, including counters,
+  alternating props and cache mutations.
+- With warmup enabled, standard workers prime each selected task with two
+  opposing 10 ms windows before the first scored round. This reduces bias from
+  running one module first at a shared call site. They use the same live closures
+  and separate `priming` records. The rates and verdicts exclude these windows.
+  Quick mode and zero warmup skip priming.
+- A fresh Tinybench task uses explicit synchronous execution, 75 ms warmup, forced
+  GC with `--expose-gc`, then 150 ms of measurement (minimum 64 samples). Registering
+  a callback must never probe it.
+- The [batch table](./measurement.mjs) fixes the same loop count for every
+  implementation in a scenario. Missing entries use 1. A logical operation is a
+  complete original task callback, including any five-call matrix or two-slot unit.
+  Warmup is excluded. No runtime batch tuning or per-call clock subtraction occurs.
+- Tinybench uses `performanceNow`. Its overhead estimate after 8,192 warmup pairs
+  and observed resolution are diagnostics. The median latency RME describes
+  individual windows, not uncertainty in a paired comparison. Repeat the full run
+  on the same machine to investigate changes.
 - Before measurement, every TV module is warmed with the same set of config shapes
   (`equalizeConfigShapeExposure`), using array extend when supported and a single-parent
   extend otherwise. V8 type feedback is process-global, so a module that runs extra
@@ -186,24 +276,35 @@ extend are measured. Support is probed at load time (`capabilities.mjs`) — nev
 version numbers, which cannot be anticipated for future releases — and the probe verifies the
 output, because older versions silently ignore an `extend` array instead of throwing.
 
-A released version without array extend is skipped for these scenarios and shows `—` in the
-table; it gains a baseline automatically as soon as a released version ships the API. Expect:
-
-- **invocation/\*** (including `extend-multi`): parity with released (noise). Parent folding runs
-  only inside `tv({...})`, not on each component call.
-- **composition/extend** (single parent): should stay within noise; single-parent still uses the
-  parent recipe directly (no fold loop).
-- **construction/extend-multi** / **composition/extend-multi**: array compose against a released
-  build that supports it, or against current TV alone until then.
+The released column stays blank when the release lacks array support. Parent
+folding happens at definition time. Investigate differences on invocation
+separately from the cost of construction or composition.
 
 ## Pull request automation
 
 Pull requests that change runtime sources, benchmark code, build configuration, or dependency
 manifests run the full suite. The result table is visible in the workflow log.
 
-Pass `--json-out <path>` (or set `BENCHMARK_RESULTS_PATH` in CI) to emit machine-readable results as
-`{timestamp, commit, options, noiseThreshold, versions, variants[], utilities[]}` for cross-run
-comparison.
+Pass `--json-out <path>` for machine-readable results. Only the default full run
+honors `BENCHMARK_RESULTS_PATH` and can replace an existing report. For a single suite,
+quick mode, alternate order or custom timings, choose a fresh output file. All standalone
+suites and nonstandard combined runs are marked partial. Quick, custom, alternate
+and scenario-filtered runs have `diagnostic` comparisons. When comparing builds,
+match `measurement` (version, benchmark source digest, Tinybench, timer and Node),
+`options` and reference versions. The digest identifies the measurement code,
+so start a new results series after changing that code.
+
+Standard reports include `partial`, `versions`, `entrySizes`, `noiseThreshold`,
+`timestamp`, `commit`, `wallMs` (runner only), `variants`, `utilities`, `comparisons`
+and utility `parity` where applicable. The parent checks `buildDigest` across
+workers. Key rows by suite, `scenarioId` and `implementation`.
+
+`hz` and `rawHz` are identical. Each row includes `nsPerOp`, `batchSize`,
+`logicalOperations`, `rme`, `timerOverheadMs` and `timerLimited`. Ordered `rounds`
+include process, round, implementation position, batch sample count, logical
+operations, measured and wall time, latency, RME and rate. Raw individual samples
+are discarded. `comparisons` records each reference's `processDeltas`, paired
+`delta`, `timerLimited`, `status` and any review `reason`.
 
 ## Optional interop suite
 
@@ -221,8 +322,9 @@ node --expose-gc benchmark/override-retention.mjs --lite-cn
 
 This approximates [discussion #321](https://github.com/heroui-inc/tailwind-variants/discussions/321).
 Each task invokes a prebuilt recipe 500 times. The table shows batches per second and
-relative margin of error. JSON stores rates in `results[].hz`, the implementation order, versions and
-bundle sizes in bytes. The timing and quick-mode rules above apply. Compare the current
+relative margin of error. JSON stores rates in `results[].hz`, measurement metadata, implementation order, versions and
+bundle sizes in bytes. This single-process diagnostic uses the same windows but cannot establish a
+three-process verdict. Compare the current
 default and injected paths against their respective released controls. Compare `lite-cn`
 with `lite-tv` to separate external engine costs from function injection costs.
 

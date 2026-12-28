@@ -108,6 +108,13 @@ const scenarioMetadata = [
     implementations: ["tv"],
   },
   {
+    id: "lifecycle/slots-omitted",
+    category: "lifecycle",
+    name: "Create + call (slots, no props)",
+    description: "Create and read three slots with the parent argument omitted.",
+    implementations: ["tv"],
+  },
+  {
     id: "invocation/slots",
     category: "invocation",
     name: "Invoke slots matrix",
@@ -218,6 +225,28 @@ const scenarioMetadata = [
     name: "Invoke SSR (two warm overrides)",
     description: "Five unique className calls after two recurring overrides per core.",
     implementations: ["tv"],
+  },
+  {
+    id: "invocation/slot-overrides",
+    category: "invocation",
+    name: "Override slot variants",
+    description: "Two overrides on a held slot result, one with an inherited intent.",
+    implementations: ["tv"],
+  },
+  {
+    id: "invocation/slot-overrides-many",
+    category: "invocation",
+    name: "Override slots (32 extra rules)",
+    description: "The same two held overrides with 32 extra rules targeting only the label.",
+    implementations: ["tv"],
+  },
+  {
+    id: "invocation/null-default",
+    category: "invocation",
+    name: "Invoke null vs default",
+    description: "Alternate explicit null and omission on a recipe with a null default.",
+    implementations: ["tv"],
+    requiresCapabilities: ["explicitNull"],
   },
 ];
 

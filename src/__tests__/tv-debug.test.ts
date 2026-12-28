@@ -375,6 +375,10 @@ describe("slots", () => {
     const held = card();
 
     card.compoundSlots[0].slots.pop();
+    spies.log.mockClear();
+    expect(held.icon({size: "sm"})).toBe("size-3");
+    expect(rowsOf(spies).has("compounds")).toBe(false);
+
     const moved = card();
 
     spies.log.mockClear();

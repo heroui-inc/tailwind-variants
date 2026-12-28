@@ -11,7 +11,7 @@ import {checkConfiguredMerge, checkUtilityContract} from "./merge-parity.mjs";
 import {installLatestCn, installReleasedTV} from "./released.mjs";
 import {slotsConfig} from "./workloads.mjs";
 import assert from "node:assert/strict";
-import {readFileSync, writeFileSync} from "node:fs";
+import {readFileSync} from "node:fs";
 import path from "node:path";
 import {pathToFileURL} from "node:url";
 import {brotliCompressSync, gzipSync} from "node:zlib";
@@ -59,7 +59,7 @@ const injected = (from) => `import {createTV} from "./lite.js";
   import {cn,twMerge} from "${from}";
   export {cn}; export const tv = createTV({twMerge});`;
 
-export const runInterop = async (options, jsonPath, {measure, formatOps, formatDelta}) => {
+export const runInterop = async (options, {measure, measurement, formatOps, formatDelta}) => {
   const cn = installLatestCn();
   const released = installReleasedTV();
   const cnDir = path.dirname(cn.entryPath);
@@ -110,7 +110,7 @@ export const runInterop = async (options, jsonPath, {measure, formatOps, formatD
   };
   const sizes = Object.fromEntries(Object.entries(fixtures).map(([id, app]) => [id, app.size]));
   const groups = {used: project.usedGroups, total: project.totalGroups};
-  console.log("Interop", versions, "project groups", groups);
+  console.log("Interop [PARTIAL]", versions, "project groups", groups);
   console.table(sizes);
 
   const adapters = await Promise.all(Object.entries(apps).map(([id, app]) => app.load(id)));
@@ -127,16 +127,10 @@ export const runInterop = async (options, jsonPath, {measure, formatOps, formatD
       return {
         scenario: id,
         ...Object.fromEntries(Object.keys(apps).map((key) => [key, formatOps(values[key])])),
-        "TV vs release": formatDelta(values.tv, values.released, options.quick),
-        "Lite vs release": formatDelta(
-          values["lite-cn"],
-          values["released-lite-cn"],
-          options.quick,
-        ),
+        "TV vs release": formatDelta(values.tv, values.released, true),
+        "Lite vs release": formatDelta(values["lite-cn"], values["released-lite-cn"], true),
       };
     }),
   );
-  const report = {versions, options, batchSize, order, sizes, groups, results};
-  if (jsonPath) writeFileSync(jsonPath, JSON.stringify(report, null, 2) + "\n");
-  return report;
+  return {partial: true, versions, options, measurement, batchSize, order, sizes, groups, results};
 };

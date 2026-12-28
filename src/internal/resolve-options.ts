@@ -119,44 +119,30 @@ const foldParents = (parents: RuntimeComponent[]): RecipeFields => {
 export const normalizeClassValue = (value: unknown): string =>
   value ? normalizeClassString(joinClassValue(value as Parameters<typeof joinClassValue>[0])) : "";
 
+// A slot override can observe a different rule than the last parent call.
+// Read only this slot's value, without building or sharing a normalized map.
+const compoundClass = (value: unknown, slotKey?: string): string => {
+  if (slotKey === undefined) return normalizeClassValue(value);
+  if (typeof value === "string" || Array.isArray(value)) {
+    return slotKey === "base" ? normalizeClassValue(value) : "";
+  }
+
+  return value &&
+    typeof value === "object" &&
+    Object.prototype.propertyIsEnumerable.call(value, slotKey)
+    ? normalizeClassValue((value as AnyRecord)[slotKey])
+    : "";
+};
+
 // `class` + `className` of a compound as one string.
-export const normalizeCompoundClasses = (source: AnyRecord): string => {
-  const first = normalizeClassValue(source.class);
-  const second = normalizeClassValue(source.className);
+export const normalizeCompoundClasses = (source: AnyRecord, slotKey?: string): string => {
+  const first = compoundClass(source.class, slotKey);
+  const second = compoundClass(source.className, slotKey);
 
   if (!first) return second;
   if (!second) return first;
 
   return first + " " + second;
-};
-
-const appendSlotClasses = (target: SlotClassMap, slotKey: string, classes: string): void => {
-  if (!classes) return;
-
-  const existing = target[slotKey];
-
-  target[slotKey] = existing ? existing + " " + classes : classes;
-};
-
-// Per-slot `class` / `className` of a compound. Strings and arrays belong to
-// the `base` slot; an object spreads over its slot keys.
-export const normalizeCompoundSlotClasses = (source: AnyRecord): SlotClassMap => {
-  const target: SlotClassMap = Object.create(null);
-  const values = [source.class, source.className];
-
-  for (let i = 0; i < values.length; i++) {
-    const value = values[i];
-
-    if (typeof value === "string" || Array.isArray(value)) {
-      appendSlotClasses(target, "base", normalizeClassValue(value));
-    } else if (value && typeof value === "object") {
-      for (const slotKey of Object.keys(value)) {
-        appendSlotClasses(target, slotKey, normalizeClassValue(value[slotKey]));
-      }
-    }
-  }
-
-  return target;
 };
 
 const compileVariants = (variants: AnyRecord, variantKeys: string[]): CompiledVariant[] => {
@@ -220,11 +206,12 @@ export const invalidateCompoundClasses = (
   compoundSlots: CompiledCompound[],
 ): void => {
   for (let i = 0; i < compoundVariants.length; i++) {
+    compoundVariants[i].revision++;
     compoundVariants[i].classes = null;
-    compoundVariants[i].slotClasses = null;
   }
 
   for (let i = 0; i < compoundSlots.length; i++) {
+    compoundSlots[i].revision++;
     compoundSlots[i].classes = null;
   }
 };
@@ -244,7 +231,7 @@ const compileCompounds = (rules: unknown, slotMode: boolean): CompiledCompound[]
         conditionKeys.push(key);
       }
     }
-    result.push({conditionKeys, source, classes: null, slotClasses: null});
+    result.push({conditionKeys, source, revision: 0, classes: null});
   }
 
   return result;
@@ -266,11 +253,17 @@ export const indexCompoundSlotsBySlot = (
   }
   const index: Record<string, CompiledCompound[]> = Object.create(null);
 
+  if (!compiledCompoundSlots.length) return index;
+
+  // Read all getters before publishing any targets. Otherwise a nested
+  // call can mistake partially updated targets for the previous index.
+  const targets = compiledCompoundSlots.map((rule) => slotTargets(rule.source.slots).slice());
+
   for (let i = 0; i < compiledCompoundSlots.length; i++) {
     const compoundSlot = compiledCompoundSlots[i];
-    const slots = slotTargets(compoundSlot.source.slots);
+    const slots = targets[i];
 
-    compoundSlot.targets = slots.slice();
+    compoundSlot.targets = slots;
     for (let j = 0; j < slots.length; j++) {
       const slotKey = slots[j];
 
@@ -387,11 +380,21 @@ export const resolveOptions = (options: AnyRecord, configProp?: TVConfig): Resol
 export const compileResolvedOptions = (resolved: ResolvedOptions): ResolvedOptions => {
   if (resolved.compiledVariants !== null) return resolved;
 
-  resolved.compiledVariants = compileVariants(resolved.variants, resolved.variantKeys);
-  resolved.compiledCompoundVariants = compileCompounds(resolved.compoundVariants, false);
-  resolved.compiledCompoundSlots = compileCompounds(resolved.compoundSlots, true);
-  resolved.compiledCompoundSlotsBySlot = indexCompoundSlotsBySlot(resolved.compiledCompoundSlots);
-  resolved.slotKeys = Object.keys(resolved.slots);
+  // Compile privately. A getter can throw or finish compiling the same
+  // recipe first. The slot index must always reference the published rules.
+  const variants = compileVariants(resolved.variants, resolved.variantKeys);
+  const compounds = compileCompounds(resolved.compoundVariants, false);
+  const slots = compileCompounds(resolved.compoundSlots, true);
+  const index = indexCompoundSlotsBySlot(slots);
+  const keys = Object.keys(resolved.slots);
+
+  if (resolved.compiledVariants === null) {
+    resolved.compiledVariants = variants;
+    resolved.compiledCompoundVariants = compounds;
+    resolved.compiledCompoundSlots = slots;
+    resolved.compiledCompoundSlotsBySlot = index;
+    resolved.slotKeys = keys;
+  }
 
   return resolved;
 };

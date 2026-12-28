@@ -4,6 +4,7 @@ import {scenarioMetadataById} from "./metadata.mjs";
 import {
   activeProps,
   animatedConfig,
+  baseOverride,
   buttonConfig,
   buttonProps,
   classInputs,
@@ -13,14 +14,18 @@ import {
   compoundSnapshotConfig,
   customButtonConfig,
   customMergeConfig,
+  explicitNullProps,
   focusableConfig,
   hotButtonProps,
   hotClassNameText,
   hotSlotsProps,
+  iconOverride,
   manyCompoundsConfig,
   manyCompoundsProps,
+  manySlotTargetsConfig,
   multiExtendChildConfig,
   multiExtendProps,
+  nullDefaultConfig,
   slotsConfig,
   slotsProps,
   surfacedConfig,
@@ -277,6 +282,19 @@ export const scenarios = [
     },
   },
   {
+    ...metadata("lifecycle/slots-omitted"),
+    createTask(adapter) {
+      return () => {
+        const component = adapter.createSlots(slotsConfig);
+        const slots = component();
+
+        consume(slots.base());
+        consume(slots.icon());
+        consume(slots.label());
+      };
+    },
+  },
+  {
     ...metadata("invocation/slots"),
     createTask(adapter) {
       const component = adapter.createSlots(slotsConfig);
@@ -511,6 +529,31 @@ export const scenarios = [
       return () => callUniqueClassNameBatch(adapter, component, counter);
     },
   },
+  ...[
+    ["invocation/slot-overrides", slotsConfig],
+    ["invocation/slot-overrides-many", manySlotTargetsConfig],
+  ].map(([id, config]) => ({
+    ...metadata(id),
+    createTask(adapter) {
+      const slots = adapter.createSlots(config)(hotSlotsProps);
+
+      return () => {
+        consume(slots.base(baseOverride));
+        consume(slots.icon(iconOverride));
+      };
+    },
+  })),
+  {
+    ...metadata("invocation/null-default"),
+    createTask(adapter) {
+      const component = adapter.prepare(nullDefaultConfig)();
+
+      return () => {
+        consume(adapter.invoke(component, explicitNullProps));
+        consume(adapter.invoke(component));
+      };
+    },
+  },
 ];
 
 const outputsFor = (adapter, options) => {
@@ -552,6 +595,12 @@ const slotOutputsFor = (adapter, options) => {
   });
 };
 
+const slotOverrideOutputsFor = (adapter, config) => {
+  const slots = adapter.createSlots(config)(hotSlotsProps);
+
+  return [slots.base(baseOverride), slots.icon(iconOverride)];
+};
+
 const extendOutputFor = (adapter) => {
   const parent = adapter.create(buttonConfig, {twMerge: false});
   const child = adapter.create(
@@ -584,6 +633,7 @@ export const assertEquivalentOutputs = (adapters) => {
 
   assert(tv, "TV implementation is required.");
   assert(tv.capabilities.compoundRetarget, "Current TV must refresh compound slot targets.");
+  assert(tv.capabilities.explicitNull, "Current TV must distinguish explicit null from omission.");
   assert(released, "Released TV implementation is required.");
   assert(cva, "CVA implementation is required.");
   // The second sighting admits an override to the cache. Reuse the result
@@ -611,7 +661,31 @@ export const assertEquivalentOutputs = (adapters) => {
       `${adapter.id} lite + injected twMerge outputs differ from the default entry.`,
     );
   }
+  for (const adapter of [tv, released]) {
+    const omitted = adapter.createSlots(slotsConfig)();
+    const empty = adapter.createSlots(slotsConfig)({});
+
+    assert.deepEqual(
+      [omitted.base(), omitted.icon(), omitted.label()],
+      [empty.base(), empty.icon(), empty.label()],
+      "Omitting slot props must match an empty props object.",
+    );
+  }
   assert.deepEqual(slotOutputsFor(tv), slotOutputsFor(released), "TV slots outputs differ.");
+  const expectedOverrides = slotOverrideOutputsFor(tv, slotsConfig);
+
+  assert.deepEqual(
+    expectedOverrides,
+    slotOverrideOutputsFor(released, slotsConfig),
+    "TV slot override outputs differ.",
+  );
+  for (const adapter of [tv, released]) {
+    assert.deepEqual(
+      slotOverrideOutputsFor(adapter, manySlotTargetsConfig),
+      expectedOverrides,
+      "Label-only rules changed the base or icon override.",
+    );
+  }
   assert.deepEqual(
     slotOutputsFor(tv, {twMerge: false}),
     slotOutputsFor(released, {twMerge: false}),

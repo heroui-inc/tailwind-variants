@@ -56,6 +56,12 @@ const validateVersion = (version, packageName) => {
 const readLatestVersion = (packageName) =>
   validateVersion(JSON.parse(runPnpm(["view", packageName, "version", "--json"])), packageName);
 
+export const resolveLatestVersions = () => ({
+  released: readLatestVersion("tailwind-variants"),
+  cva: readLatestVersion("class-variance-authority"),
+  cn: readLatestVersion("cn"),
+});
+
 const readTailwindMergeVersion = () =>
   validateVersion(
     readJson(path.join(repoRoot, "node_modules", "tailwind-merge", "package.json")).version,
@@ -89,7 +95,8 @@ const installExactPackage = ({
         `${packageName}@${version}`,
         ...extraPackages,
       ],
-      {cwd: installDir, stdio: "inherit"},
+      // The parent reads the worker report from stdout, even on a cold install.
+      {cwd: installDir, stdio: ["ignore", 2, "inherit"]},
     );
   }
 
@@ -105,8 +112,8 @@ const installExactPackage = ({
   };
 };
 
-export const installReleasedTV = () => {
-  const version = readLatestVersion("tailwind-variants");
+export const installReleasedTV = (version = readLatestVersion("tailwind-variants")) => {
+  validateVersion(version, "tailwind-variants");
   const tailwindMergeVersion = readTailwindMergeVersion();
   const {entryPath, version: installedVersion} = installExactPackage({
     cacheKey: `tv-${version}-tw-merge-${tailwindMergeVersion}`,
@@ -122,8 +129,8 @@ export const installReleasedTV = () => {
   };
 };
 
-export const installLatestCVA = () => {
-  const version = readLatestVersion("class-variance-authority");
+export const installLatestCVA = (version = readLatestVersion("class-variance-authority")) => {
+  validateVersion(version, "class-variance-authority");
   const {entryPath, version: installedVersion} = installExactPackage({
     cacheKey: `cva-${version}`,
     packageName: "class-variance-authority",
@@ -138,8 +145,8 @@ export const installLatestCVA = () => {
 };
 
 // shadcn-ui/cn, the reference implementation of the vendored merge engine.
-export const installLatestCn = () => {
-  const version = readLatestVersion("cn");
+export const installLatestCn = (version = readLatestVersion("cn")) => {
+  validateVersion(version, "cn");
   const {entryPath, version: installedVersion} = installExactPackage({
     cacheKey: `cn-${version}`,
     packageName: "cn",

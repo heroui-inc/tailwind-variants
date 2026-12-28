@@ -35,15 +35,22 @@ Welcome, and thanks for your interest in contributing! Please take a moment to r
 
 Changes to runtime code, benchmark workloads, build output, or runtime dependencies must run the
 full `pnpm benchmark` suite. The `--quick` option is only for smoke testing and must not be used to
-support performance claims.
+support performance claims. Treat benchmark directions as review signals. Confirm differences
+on the same machine before publishing a claim or blocking a change.
+
+During development, use `pnpm benchmark --suite variants --scenario invocation/null-default`
+to time a specific workload. Add `--aa` to check repeatability or `--control` to compare
+identical builds in separate module instances. Compare
+matching selections only. Focused results are marked `[PARTIAL]` and cannot satisfy the
+full-suite requirement. Run the full suite on the final candidate.
 
 Benchmarks must remain comparable and performance changes must be controlled:
 
 - Use the latest released `tailwind-variants` package reported by the suite as the primary baseline.
 - Keep workload behavior equivalent across implementations; correctness assertions must pass
   before measurements are considered valid.
-- Treat differences within ±5% as noise. Re-run larger differences on the same machine before
-  classifying them as improvements or regressions.
+- Check `review` rows for timing warnings and process disagreement. A difference within
+  ±5% alone does not establish a performance change.
 - Do not change workloads, setup boundaries, iteration units, or merge behavior solely to improve
   reported numbers.
 - Avoid confirmed regressions above 5%. When a regression is an intentional trade-off, keep it
