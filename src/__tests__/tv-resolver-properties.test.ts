@@ -193,6 +193,124 @@ describe.each(entries)("%s cache properties", (_, make) => {
     }
   });
 
+  test.each([false, true])(
+    "merge-time default edits preserve every input history (slots=%s)",
+    (slotted) => {
+      const inputs = [null, undefined, "null", true, false] as const;
+      const expected = (value: (typeof inputs)[number]) =>
+        value === "null" ? "literal" : value ? "on" : "off";
+
+      for (const before of inputs) {
+        for (const after of inputs) {
+          let armed = false;
+          const recipe = make(
+            {
+              ...(slotted ? {slots: {base: "root"}} : {base: "root"}),
+              variants: {active: {false: "off", true: "on", null: "literal"}, bold: {true: "bold"}},
+              defaultVariants: {active: before},
+            },
+            {
+              twMerge(value) {
+                if (armed) {
+                  armed = false;
+                  recipe.defaultVariants.active = after;
+                }
+
+                return value;
+              },
+            },
+          );
+          const render = (active?: null) => {
+            const result = recipe({bold: true, active});
+
+            return typeof result === "string" ? result : result.base();
+          };
+
+          recipe();
+          armed = true;
+          expect(render()).toBe("root " + expected(before) + " bold");
+          expect(armed).toBe(false);
+          for (const current of [after, before, after]) {
+            recipe.defaultVariants.active = current;
+            expect(render()).toBe("root " + expected(current) + " bold");
+            expect(render(null)).toBe("root bold");
+          }
+        }
+      }
+    },
+  );
+
+  test("held overrides follow numeric and repeated targets and own enumerable classes", () => {
+    const targets = [1, 1];
+    const classes = Object.create({1: "inherited"});
+
+    Object.defineProperty(classes, "1", {value: "hidden", enumerable: false});
+    const recipe = make(
+      {
+        slots: {1: "item"},
+        variants: {active: {true: {1: "on"}}},
+        compoundVariants: [{active: true, class: classes, className: {1: "own"}}],
+        compoundSlots: [{slots: targets, active: true, class: "hit"}],
+      },
+      {twMerge: false},
+    );
+    const held = recipe();
+
+    if (typeof held === "string") throw new Error("Expected slots");
+    expect(held[1]({active: true})).toBe("item on own hit hit");
+    targets.pop();
+    expect(held[1]({active: true})).toBe("item on own hit");
+  });
+
+  test.each(["compoundVariants", "compoundSlots"])(
+    "held overrides and parent calls agree after every short %s edit history",
+    (field) => {
+      const actions = ["keep", "edit", "move", "both"] as const;
+
+      for (const first of actions) {
+        for (const second of actions) {
+          const targets = ["base"];
+          const rule = {size: "lg", class: "a", ...(field === "compoundSlots" && {slots: targets})};
+          const recipe = make({
+            slots: {base: "root", icon: "glyph"},
+            variants: {size: {lg: "large"}},
+            [field]: [rule],
+          });
+
+          recipe();
+          const held = recipe();
+
+          if (typeof held === "string") throw new Error("Expected slots");
+          for (const action of [first, second]) {
+            if (action === "edit" || action === "both") rule.class = rule.class === "a" ? "b" : "a";
+            if (action === "move" || action === "both") {
+              if (field === "compoundSlots") targets[0] = targets[0] === "base" ? "icon" : "base";
+              else rule.size = rule.size === "lg" ? "sm" : "lg";
+            }
+            const suffix = (key: string) =>
+              rule.size === "lg" && targets[0] === key ? " " + rule.class : "";
+
+            expect(held.base({size: "lg"})).toBe("root large" + suffix("base"));
+            expect(held.icon({size: "lg"})).toBe("glyph" + suffix("icon"));
+            expect(held.base({class: "extra"})).toBe("root extra");
+          }
+
+          // Restore without a parent call in between. A lazy first match on
+          // the held result must never seed the parent with transient classes.
+          rule.size = "lg";
+          rule.class = "a";
+          targets[0] = "base";
+          const result = recipe({size: "lg"});
+
+          if (typeof result === "string") throw new Error("Expected slots");
+          expect(result.base()).toBe("root large a");
+          expect(result.icon()).toBe("glyph");
+          expect(recipe({size: "lg"})).toBe(result);
+        }
+      }
+    },
+  );
+
   test("static snapshots track all axes, extra condition defaults and each slot", () => {
     const defaults = {tone: "light", size: "sm", active: true};
     const sizes = {sm: "small", lg: "large"};

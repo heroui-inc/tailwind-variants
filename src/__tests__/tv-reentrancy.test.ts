@@ -96,8 +96,171 @@ describe.each(entries)("%s resolver reentrancy", (_, make) => {
     expect(render(recipe)).toBe("root small new");
   });
 
+  test.each([false, true])(
+    "a nested slot publication survives its caller (dynamic=%s)",
+    (dynamic) => {
+      let armed = false;
+      const props = dynamic ? {bold: true} : undefined;
+      const suffix = dynamic ? " bold" : "";
+      const recipe = make(
+        {slots: {base: "old root"}, variants: {bold: {true: "bold"}}},
+        {
+          twMerge(value) {
+            if (armed) {
+              armed = false;
+              recipe.slots.base = "new root";
+              expect(render(recipe, props)).toBe("new root" + suffix);
+            }
+
+            return value;
+          },
+        },
+      );
+
+      recipe({bold: true});
+      armed = true;
+      expect(render(recipe, props)).toBe("old root" + suffix);
+      expect(armed).toBe(false);
+      expect(render(recipe, props)).toBe("new root" + suffix);
+      expect(recipe(props)).toBe(recipe(props));
+    },
+  );
+
+  test("a temporary slot source cannot become the cached core", () => {
+    let armed = true;
+    const recipe = make(
+      {slots: {base: "base root", icon: "old glyph"}},
+      {
+        twMerge(value) {
+          if (armed) {
+            const first = value === "base root";
+
+            recipe.slots.icon = first ? "new glyph" : "old glyph";
+            armed = first;
+          }
+
+          return value;
+        },
+      },
+    );
+
+    recipe();
+    expect(armed).toBe(false);
+    const result = recipe();
+
+    if (typeof result === "string") throw new Error("Expected slots");
+    expect(result.icon()).toBe("old glyph");
+  });
+
+  test.each([false, true])(
+    "a default changed and restored between slots cannot leak (dynamic=%s)",
+    (dynamic) => {
+      let armed = false;
+      const recipe = make(
+        {
+          slots: {base: "root", icon: "glyph"},
+          variants: {
+            size: {
+              sm: {base: "small", icon: "small-icon"},
+              lg: {base: "large", icon: "large-icon"},
+            },
+            bold: {true: "bold"},
+          },
+          defaultVariants: {size: "sm"},
+        },
+        {
+          twMerge(value) {
+            if (armed) {
+              const first = value.startsWith("root ");
+
+              recipe.defaultVariants.size = first ? "lg" : "sm";
+              armed = first;
+            }
+
+            return value;
+          },
+        },
+      );
+
+      recipe({size: "lg"});
+      armed = true;
+      const props = dynamic ? {bold: true} : undefined;
+
+      recipe(props);
+      expect(armed).toBe(false);
+      const result = recipe(props);
+
+      if (typeof result === "string") throw new Error("Expected slots");
+      expect(result.icon()).toBe("glyph small-icon");
+      expect(recipe(props)).toBe(result);
+    },
+  );
+
   describe.each([false, true])("slots=%s", (slots) => {
     const base = slots ? {slots: {base: "root"}} : {base: "root"};
+
+    test.each([false, true])(
+      "merge edits cannot change the key of a miss (dynamic=%s)",
+      (dynamic) => {
+        for (const nested of [false, true]) {
+          let armed = false;
+          const props = dynamic ? {bold: true} : undefined;
+          const suffix = dynamic ? " bold" : "";
+          const recipe = make(
+            {
+              ...base,
+              variants: {...variants, bold: {true: "bold"}},
+              defaultVariants: {size: "sm"},
+            },
+            {
+              twMerge(value) {
+                if (armed) {
+                  armed = false;
+                  recipe.defaultVariants.size = "lg";
+                  if (nested) expect(render(recipe, props)).toBe("root large" + suffix);
+                }
+
+                return value;
+              },
+            },
+          );
+
+          render(recipe, {size: "md"});
+          armed = true;
+          expect(render(recipe, props)).toBe("root small" + suffix);
+          expect(armed).toBe(false);
+          for (const size of ["lg", "sm", "lg"] as const) {
+            recipe.defaultVariants.size = size;
+            expect(render(recipe, props)).toBe("root " + variants.size[size] + suffix);
+            expect(recipe(props)).toBe(recipe(props));
+          }
+        }
+      },
+    );
+
+    test("changing explicit props in a merger cannot overwrite a nested entry", () => {
+      const props = {size: "sm"};
+      let armed = false;
+      const recipe = make(
+        {...base, variants},
+        {
+          twMerge(value) {
+            if (armed) {
+              armed = false;
+              props.size = "lg";
+              expect(render(recipe, props)).toBe("root large");
+            }
+
+            return value;
+          },
+        },
+      );
+
+      recipe();
+      armed = true;
+      expect(render(recipe, props)).toBe("root small");
+      expect(render(recipe, props)).toBe("root large");
+    });
 
     test.each([
       ["static", "static"],
