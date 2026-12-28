@@ -379,10 +379,12 @@ const classifyProps = (
       continue;
     }
 
+    // Explicit null drops the variant. A null default can still select "false".
+    if (value === null) return DYNAMIC;
+
     const fallback = readOwn(defaultVariants, key);
 
     if (value === fallback) continue;
-    if (value === null) return DYNAMIC;
 
     const type = typeof value;
 

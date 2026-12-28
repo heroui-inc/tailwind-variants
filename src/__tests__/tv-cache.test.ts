@@ -1134,6 +1134,68 @@ const entryFactories: [string, (options: AnyRecord) => any][] = [
   ["createTV", createTV({}) as any],
 ];
 
+describe.each(entryFactories)("explicit null with a null default (%s)", (_, factory) => {
+  const options = {
+    variants: {tone: {false: "off"}},
+    defaultVariants: {tone: null},
+  };
+
+  test.each([
+    {slots: false, compounds: false},
+    {slots: false, compounds: true},
+    {slots: true, compounds: false},
+    {slots: true, compounds: true},
+  ])(
+    "keeps null distinct from omission (slots=$slots, compounds=$compounds)",
+    ({slots, compounds}) => {
+      const component = factory({
+        ...options,
+        ...(slots ? {slots: {base: "b"}} : {base: "b"}),
+        ...(compounds ? {compoundVariants: [{tone: false, class: "mute"}]} : {}),
+      });
+      const render = (props?: AnyRecord) => {
+        const result = component(props);
+
+        return slots ? result.base() : result;
+      };
+      const suffix = compounds ? " mute" : "";
+
+      // The first compound call bypasses the static cache. Check both paths.
+      for (let i = 0; i < 3; i++) {
+        expect(render({tone: null})).toBe(`b${suffix}`);
+        expect(render()).toBe(`b off${suffix}`);
+        expect(render({tone: false})).toBe(`b off${suffix}`);
+      }
+    },
+  );
+
+  test("preserves class overrides when dropping the default option", () => {
+    const component = factory({base: "b", ...options});
+
+    expect(component({tone: null, class: "extra"})).toBe("b extra");
+    expect(component({class: "extra"})).toBe("b off extra");
+    expect(component({tone: null, className: "extra"})).toBe("b extra");
+  });
+
+  test("drops the option but keeps false-matching compound slots", () => {
+    const component = factory({
+      slots: {base: "b", icon: "i"},
+      variants: {tone: {false: {base: "off", icon: "off-i"}}},
+      defaultVariants: {tone: null},
+      compoundSlots: [{tone: false, slots: ["base", "icon"], class: "mute"}],
+    });
+
+    for (let i = 0; i < 3; i++) {
+      const result = component({tone: null});
+
+      expect(result.base()).toBe("b mute");
+      expect(result.icon({className: "extra"})).toBe("i mute extra");
+      expect(component().base()).toBe("b off mute");
+      expect(component().base({tone: null})).toBe("b mute");
+    }
+  });
+});
+
 describe.each(entryFactories)("cold and warm compound matching agree (%s)", (_, factory) => {
   test.each(["constructor", "toString", "__proto__"])(
     "resolves only explicit variant and compound classes for slot %s",
