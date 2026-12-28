@@ -161,6 +161,108 @@ describe.each(entries)("%s cache properties", (_, make) => {
     }
   });
 
+  test.each([false, true])("slot overrides can pin a default (compounds=%s)", (compounds) => {
+    const recipe = make({
+      slots: {base: "root"},
+      variants: {
+        tone: {soft: {base: "soft"}, bold: {base: "bold"}},
+        active: {true: {base: "active"}},
+      },
+      defaultVariants: {tone: "soft"},
+      compoundSlots: compounds
+        ? [{slots: ["base"], tone: "soft", active: true, class: "ring"}]
+        : [],
+    });
+    const first = recipe({tone: "soft"});
+    const held = recipe();
+
+    if (typeof first === "string" || typeof held === "string") throw new Error("Expected slots");
+    expect(recipe({})).toBe(held);
+    expect(recipe({tone: undefined})).toBe(held);
+    expect(recipe({tone: "soft"})).toBe(held);
+
+    recipe.defaultVariants.tone = "bold";
+    expect(held.base()).toBe("root soft");
+    expect(held.base({className: "extra"})).toBe("root soft extra");
+    expect(held.base({active: true})).toBe("root bold active");
+    const expected = compounds ? "root soft active ring" : "root soft active";
+
+    expect(first.base({tone: "soft", active: true})).toBe(expected);
+    expect(held.base({tone: "soft", active: true})).toBe(expected);
+  });
+
+  test("dynamic slot overrides track explicit and omitted defaults independently per axis", () => {
+    const recipe = make({
+      slots: {base: "root"},
+      variants: {
+        tone: {false: "negative", true: "positive"},
+        size: {sm: "small", lg: "large"},
+        active: {true: "active"},
+      },
+      defaultVariants: {tone: false, size: "sm"},
+    });
+
+    recipe();
+    const held = [];
+
+    // All four selections initially render alike. Only omitted axes follow later edits.
+    for (const tone of [undefined, false]) {
+      for (const size of [undefined, "sm"]) {
+        const slots = recipe({
+          active: true,
+          ...(tone === undefined ? {} : {tone}),
+          ...(size === undefined ? {} : {size}),
+        });
+
+        if (typeof slots === "string") throw new Error("Expected slots");
+        expect(recipe({active: true, tone, size})).toBe(slots);
+        held.push({slots, tone, size});
+      }
+    }
+
+    recipe.defaultVariants.tone = true;
+    recipe.defaultVariants.size = "lg";
+    for (const {slots, tone, size} of held) {
+      const expectedTone = tone === undefined ? "positive" : "negative";
+      const expectedSize = size === undefined ? "large" : "small";
+
+      expect(slots.base()).toBe("root negative small active");
+      expect(slots.base({active: false})).toBe(`root ${expectedTone} ${expectedSize}`);
+      expect(slots.base({size: "sm"})).toBe(`root ${expectedTone} small active`);
+    }
+  });
+
+  test("rebuilding a theme updates extended slots without changing the original recipe", () => {
+    const createBadge = (accent: string) => {
+      const parent = make({
+        slots: {base: "inline-flex"},
+        variants: {tone: {accent: {base: accent}}},
+      });
+
+      return make({extend: parent, slots: {base: "rounded"}});
+    };
+    const props = {tone: "accent"};
+    const original = createBadge("bg-blue-600");
+
+    original(props);
+    const held = original(props);
+
+    if (typeof held === "string") throw new Error("Expected slots");
+    expect(held.base()).toBe("inline-flex rounded bg-blue-600");
+
+    const updated = createBadge("bg-green-600");
+
+    updated(props);
+    const next = updated(props);
+
+    if (typeof next === "string") throw new Error("Expected slots");
+    expect(next.base()).toBe("inline-flex rounded bg-green-600");
+    expect(updated(props)).toBe(next);
+    expect(original(props)).toBe(held);
+    expect(held.base()).toBe("inline-flex rounded bg-blue-600");
+    expect(held.base(props)).toBe("inline-flex rounded bg-blue-600");
+  });
+
   test("sparse calls include condition-only keys after the variant axes", () => {
     const recipe = make({
       slots: {base: "root", icon: "glyph"},
