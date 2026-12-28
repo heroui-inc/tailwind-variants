@@ -47,11 +47,11 @@ const measureEntrySize = (entryPath) => {
 const importOptionalDist = async (distPath) =>
   existsSync(distPath) ? importDist(distPath) : undefined;
 
-export const loadImplementations = async () => {
+export const loadImplementations = async (versions = {}) => {
   const packageJson = readJson(path.join(repoRoot, "package.json"));
-  const released = installReleasedTV();
-  const cva = installLatestCVA();
-  const cn = installLatestCn();
+  const released = installReleasedTV(versions.released);
+  const cva = installLatestCVA(versions.cva);
+  const cn = installLatestCn(versions.cn);
   const tvDistPath = path.join(repoRoot, "dist", "index.js");
   const tvModule = await importDist(tvDistPath);
   const tvConfigModule = await importOptionalDist(path.join(repoRoot, "dist", "config-entry.js"));

@@ -37,6 +37,11 @@ Changes to runtime code, benchmark workloads, build output, or runtime dependenc
 full `pnpm benchmark` suite. The `--quick` option is only for smoke testing and must not be used to
 support performance claims.
 
+During development, use `pnpm benchmark --suite variants --scenario invocation/null-default`
+to time a specific workload. Add `--aa` to check repeatability on the same build. Compare
+matching selections only. Focused results are marked `[PARTIAL]` and cannot satisfy the
+full-suite requirement. Run the full suite on the final candidate.
+
 Benchmarks must remain comparable and performance changes must be controlled:
 
 - Use the latest released `tailwind-variants` package reported by the suite as the primary baseline.
