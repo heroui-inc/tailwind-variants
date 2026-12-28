@@ -95,7 +95,8 @@ const installExactPackage = ({
         `${packageName}@${version}`,
         ...extraPackages,
       ],
-      {cwd: installDir, stdio: "inherit"},
+      // The parent reads the worker report from stdout, even on a cold install.
+      {cwd: installDir, stdio: ["ignore", 2, "inherit"]},
     );
   }
 

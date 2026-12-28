@@ -127,12 +127,8 @@ export const runInterop = async (options, {measure, measurement, formatOps, form
       return {
         scenario: id,
         ...Object.fromEntries(Object.keys(apps).map((key) => [key, formatOps(values[key])])),
-        "TV vs release": formatDelta(values.tv, values.released, options.quick),
-        "Lite vs release": formatDelta(
-          values["lite-cn"],
-          values["released-lite-cn"],
-          options.quick,
-        ),
+        "TV vs release": formatDelta(values.tv, values.released, true),
+        "Lite vs release": formatDelta(values["lite-cn"], values["released-lite-cn"], true),
       };
     }),
   );

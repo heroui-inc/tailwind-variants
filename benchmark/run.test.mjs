@@ -5,13 +5,13 @@ import * as tv from "../src/index";
 import * as harness from "./harness.mjs";
 import {installReleasedTV} from "./released.mjs";
 import {
-  classifyDelta,
+  combineProcesses,
   compareRepeat,
+  formatDelta,
   parseRunArgs,
   runBenchmarks,
   runScenarioGroup,
   suiteArgs,
-  summarizeScenario,
 } from "./run.mjs";
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import os from "node:os";
@@ -30,7 +30,7 @@ test("focused runs use exact suite IDs in registry order and isolate custom merg
     "invocation/null-default",
     "invocation/custom-merge",
   ]);
-  expect(options).toMatchObject({quick: false, time: 1000, warmupTime: 200, rounds: 3});
+  expect(options).toMatchObject({quick: false, time: 150, warmupTime: 75, rounds: 6});
 });
 
 test.each([
@@ -66,24 +66,26 @@ test("explicit timings survive quick mode and child argument forwarding in eithe
 });
 
 test("alternation reverses adapters within each row, without reversing scenarios", async () => {
-  const options = parseRunArgs(["--alternate", "--time", "1", "--warmup", "0"]);
+  const options = parseRunArgs(["--time", "1", "--warmup", "0", "--rounds", "3"]);
   const adapters = ["tv", "released"].map((id) => ({id, kind: "tv"}));
   const rows = ["one", "two"].map((id) => ({
     id,
     implementations: ["tv"],
     createTask: () => () => id,
   }));
-  const results = await runScenarioGroup(rows, adapters, options);
+  const results = runScenarioGroup(rows, adapters, options);
 
   expect(results.map(({rounds}) => rounds.map((r) => r.position))).toEqual([
-    [0, 1, 0],
-    [1, 0, 1],
-    [0, 1, 0],
-    [1, 0, 1],
+    [0, 1, 1],
+    [1, 0, 0],
+    [0, 1, 1],
+    [1, 0, 0],
   ]);
   for (const row of results) {
     expect(row.rounds).toHaveLength(3);
-    expect(row.hz).toBe(row.rounds.map((r) => r.hz).sort((a, b) => a - b)[1]);
+    expect(row.hz).toBeCloseTo(
+      (1000 * row.logicalOperations) / row.rounds.reduce((total, r) => total + r.totalTimeMs, 0),
+    );
     for (const round of row.rounds) {
       expect(round.meanLatencyMs).toBeGreaterThan(0);
       expect(row.timerOverheadMs).toBeGreaterThanOrEqual(0);
@@ -140,7 +142,7 @@ test("unselected rows still validate setup but never execute timed bodies", asyn
     {kind: "tv", id: "tv", capabilities: {explicitNull: true}},
     {kind: "tv", id: "released", capabilities: {explicitNull: false}},
   ];
-  const results = await runScenarioGroup(rows, adapters, options);
+  const results = runScenarioGroup(rows, adapters, options);
   expect(calls).toEqual([
     ["invocation/null-default", "tv"],
     ["invocation/compound-retarget", "tv"],
@@ -148,53 +150,25 @@ test("unselected rows still validate setup but never execute timed bodies", asyn
   expect(results.map(({scenarioId}) => scenarioId)).toEqual(["invocation/null-default"]);
 });
 
-const task = (implementation, ...means) => ({
-  implementation,
-  scenarioId: "test",
-  rounds: means.map((meanLatencyMs) => ({meanLatencyMs, latencyRme: 2})),
+test("rejects a missing adapter or changed batch size between processes", () => {
+  const row = {scenarioId: "one", implementation: "tv", batchSize: 8, rounds: []};
+  expect(() => combineProcesses([[row], []])).toThrow(/mismatch/i);
+  expect(() => combineProcesses([[row], [{...row, batchSize: 1}]])).toThrow(/mismatch/i);
 });
 
-test("one borderline round disables correction for every implementation in that scenario", () => {
-  const results = summarizeScenario([task("tv", 4, 5, 6), task("released", 3, 2, 4)], 1);
-  expect(results[0]).toMatchObject({rawHz: 200, hz: 200, rme: 2, corrected: false});
-  expect(results[1].corrected).toBe(false);
-  expect(results[1].rounds.map((round) => round.hz)).toEqual([1000 / 3, 500, 250]);
-});
-
-test("subtracts a matched timer at the mean, preserves raw order and reports the median", () => {
-  const [row] = summarizeScenario([task("tv", 5, 6, 4)], 1);
-  expect(row).toMatchObject({rawHz: 200, hz: 250, rme: 2.5, corrected: true});
-  expect(row.rounds.map((round) => round.meanLatencyMs)).toEqual([5, 6, 4]);
-  expect(summarizeScenario([task("tv", 5)], 0)[0]).toMatchObject({
-    hz: 200,
-    rme: 2,
-    corrected: false,
-  });
-});
-
-test("A/A matches TV by ID and preserves raw drift when the correction changes", () => {
-  const row = (scenarioId, rawHz, hz, corrected = true, implementation = "tv") => ({
-    scenarioId,
-    implementation,
-    rawHz,
-    hz,
-    corrected,
-  });
+test("A/A matches TV by ID independent of row order and skips comparison adapters", () => {
+  const row = (scenarioId, hz, implementation = "tv") => ({scenarioId, implementation, hz});
   const report = (...variants) => ({options: {suite: "variants"}, variants});
-  const first = report(
-    row("a", 100, 120),
-    row("b", 200, 220),
-    row("b", 300, 320, true, "released"),
-  );
-  const second = report(row("b", 100, 100, false), row("a", 125, 180));
+  const first = report(row("a", 100), row("b", 200), row("b", 300, "released"));
+  const second = report(row("b", 100), row("a", 125));
 
   expect(compareRepeat(first, second)).toEqual({
     aa: true,
     partial: true,
     runs: [first, second],
     drift: [
-      {scenarioId: "a", rawChangePercent: 25, changePercent: 50},
-      {scenarioId: "b", rawChangePercent: -50, changePercent: null},
+      {scenarioId: "a", changePercent: 25},
+      {scenarioId: "b", changePercent: -50},
     ],
   });
 });
@@ -237,11 +211,17 @@ test("a focused utilities run protects the full report and still checks merge pa
     expect(printed).not.toMatch(/faster|slower| improved| regressed/);
     expect(json).toMatchObject({
       partial: true,
-      measurement: {version: 2, timer: "performanceNow"},
+      measurement: {
+        version: 3,
+        tinybench: expect.stringMatching(/^\d+\./),
+        timer: "performanceNow",
+        sourceDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+      },
       options: {suite: "utilities", scenarios: ["utilities/merge"]},
       parity: {pairs: 6075},
       variants: [],
     });
+    expect(json.comparisons.map((r) => r.status)).toEqual(["diagnostic", "diagnostic"]);
     expect(json.utilities.map((r) => r.scenarioId)).toEqual(Array(3).fill("utilities/merge"));
     await expect(runBenchmarks({...options, jsonOut: output})).rejects.toThrow("new --json-out");
     expect(JSON.parse(readFileSync(output, "utf8"))).toEqual(json);
@@ -251,16 +231,6 @@ test("a focused utilities run protects the full report and still checks merge pa
     log.mockRestore();
     rmSync(directory, {recursive: true, force: true});
   }
-});
-
-test.each([
-  [107.1, 104.8, "review"],
-  [92.9, 95.2, "review"],
-  [105, 104, "noise"],
-  [106, 105.1, "faster"],
-  [93, 94, "slower"],
-])("requires agreement between adjusted %d and raw %d for a verdict", (hz, rawHz, expected) => {
-  expect(classifyDelta({hz, rawHz}, {hz: 100, rawHz: 100})).toBe(expected);
 });
 
 test.each(["variants", "utilities", "interop"])(
@@ -278,3 +248,145 @@ test.each(["variants", "utilities", "interop"])(
     }
   },
 );
+
+test("duplicate controls accept focused IDs with standard windows and no repeat", () => {
+  const focus = ["--control", "--suite", "variants", "--scenario", "invocation/extend-multi"];
+  expect(parseRunArgs(focus)).toMatchObject({
+    control: true,
+    scenarios: ["invocation/extend-multi"],
+  });
+  expect(() => parseRunArgs([...focus, "--aa"])).toThrow("--control");
+  expect(parseRunArgs(["--control"]).control).toBe(true);
+  for (const flags of [["--suite", "variants"], ["--quick"], ["--time", "4"]]) {
+    expect(() => parseRunArgs(["--control", ...flags])).toThrow("--control");
+  }
+});
+
+test("all workers retain one chronological record per implementation per round", () => {
+  const options = parseRunArgs([
+    "--suite",
+    "utilities",
+    "--time",
+    "1",
+    "--warmup",
+    "0",
+    "--rounds",
+    "2",
+  ]);
+  const registry = [
+    {
+      id: "utilities/tw-merge",
+      implementations: ["test"],
+      createTask: () => () => {},
+    },
+  ];
+  const adapters = ["tv", "released", "cn"].map((id) => ({id, kind: "test"}));
+  const processes = [0, 1, 2].map((processIndex) =>
+    runScenarioGroup(registry, adapters, {...options, processIndex}),
+  );
+  const rows = combineProcesses(processes);
+  expect(rows).toHaveLength(3);
+  for (const {rounds, batchSize} of rows) {
+    expect(batchSize).toBe(16);
+    expect(rounds.map((r) => r.round)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(rounds.map((r) => r.position).sort()).toEqual([0, 0, 1, 1, 2, 2]);
+    expect(rounds.map((r) => r.processIndex)).toEqual([0, 0, 1, 1, 2, 2]);
+  }
+});
+
+test("prime both orders before scoring, preserving live closures and excluding priming counts", () => {
+  const calls = {tv: 0, released: 0};
+  const order = [];
+  const registry = [
+    {
+      id: "selected",
+      implementations: ["tv"],
+      createTask:
+        ({id}) =>
+        () => {
+          calls[id]++;
+          if (order.at(-1) !== id) order.push(id);
+        },
+    },
+    {
+      id: "skipped",
+      implementations: ["tv"],
+      createTask: () => () => {
+        throw new Error("unselected");
+      },
+    },
+  ];
+  const rows = runScenarioGroup(
+    registry,
+    ["tv", "released"].map((id) => ({id, kind: "tv"})),
+    {
+      scenarios: ["selected"],
+      time: 1,
+      warmupTime: 1,
+      rounds: 2,
+    },
+  );
+  expect(order).toEqual(["tv", "released", "tv", "released", "tv"]);
+  for (const row of rows) {
+    expect(row.priming).toHaveLength(2);
+    expect(row.priming.map((r) => r.position)).toEqual(row.rounds.map((r) => r.position));
+    expect(row.logicalOperations).toBe(row.rounds.reduce((sum, r) => sum + r.logicalOperations, 0));
+    expect(calls[row.implementation]).toBeGreaterThan(
+      row.logicalOperations + row.priming.reduce((sum, r) => sum + r.logicalOperations, 0),
+    );
+  }
+});
+
+test("both directions finish before another workload changes the call site", () => {
+  const trace = [];
+  const registry = ["matrix", "extend"].map((id) => ({
+    id,
+    implementations: ["tv", "cva"],
+    createTask: (adapter) => () => {
+      const label = id + "/" + adapter.id;
+      if (trace.at(-1) !== label) trace.push(label);
+    },
+  }));
+  const adapters = [
+    {id: "tv", kind: "tv"},
+    {id: "released", kind: "tv"},
+    {id: "cva", kind: "cva"},
+  ];
+  runScenarioGroup(registry, adapters, {time: 1, warmupTime: 0, rounds: 2});
+  expect(trace).toEqual(
+    ["matrix", "extend"].flatMap((id) =>
+      ["tv", "released", "cva", "released", "tv"].map((key) => id + "/" + key),
+    ),
+  );
+});
+
+test("TV and CVA receive the same props, with merging applied only when requested", () => {
+  const props = {size: "sm"};
+  const recipe = vi.fn(() => "p-1 p-2");
+  const cva = harness.createAdapter({kind: "cva", module: {cva: () => recipe}});
+  const current = harness.createAdapter({kind: "tv", module: tv});
+  const config = {base: "p-1", variants: {size: {sm: "p-2"}}};
+  for (const [twMerge, expected] of [
+    [false, "p-1 p-2"],
+    [true, "p-2"],
+  ]) {
+    for (const adapter of [current, cva]) {
+      const component = adapter.prepare(config, {twMerge})();
+      expect(adapter.invoke(component, props)).toBe(expected);
+    }
+  }
+  expect(recipe.mock.calls).toEqual([[props], [props]]);
+});
+
+test("show the review reason in CI logs and hide it on diagnostic runs", () => {
+  const row = (rates) => ({
+    scenarioId: "matrix",
+    batchSize: 8,
+    rounds: rates.map((hz, i) => ({hz, round: i, processIndex: Math.floor(i / 2)})),
+  });
+  const control = row([100, 100, 100, 100, 100, 100]);
+  const current = row([90, 90, 90, 90, 99, 99]);
+  expect(formatDelta(current, control)).toBe("-10.0% review (inconsistent)");
+  expect(formatDelta(current, control, true)).toBe("-10.0%");
+  expect(formatDelta(control, control)).toBe("+0.0% noise");
+});
