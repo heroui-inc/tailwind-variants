@@ -1,3 +1,5 @@
+import {explicitNullProps, nullDefaultConfig} from "./workloads.mjs";
+
 /*
  * Runtime capability probing for TV benchmark implementations.
  *
@@ -62,9 +64,27 @@ const probeCompoundRetarget = (module) => {
   }
 };
 
+// Exercise the cold call, cache insertion and first hit in the same order as the task.
+const probeExplicitNull = (module) => {
+  try {
+    const component = module.tv(nullDefaultConfig);
+    let matches = true;
+
+    for (let i = 0; i < 3; i++) {
+      if (component(explicitNullProps) !== "item muted") matches = false;
+      if (component() !== "item off muted") matches = false;
+    }
+
+    return matches;
+  } catch {
+    return false;
+  }
+};
+
 // Probe every capability a TV module may or may not support.
 export const probeTvCapabilities = (module, liteModule) => ({
   arrayExtend: probeArrayExtend(module),
   compoundRetarget: probeCompoundRetarget(module),
+  explicitNull: probeExplicitNull(module),
   liteInject: probeLiteInject(liteModule),
 });

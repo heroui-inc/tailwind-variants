@@ -4,6 +4,7 @@ import {scenarioMetadataById} from "./metadata.mjs";
 import {
   activeProps,
   animatedConfig,
+  baseOverride,
   buttonConfig,
   buttonProps,
   classInputs,
@@ -13,14 +14,17 @@ import {
   compoundSnapshotConfig,
   customButtonConfig,
   customMergeConfig,
+  explicitNullProps,
   focusableConfig,
   hotButtonProps,
   hotClassNameText,
   hotSlotsProps,
+  iconOverride,
   manyCompoundsConfig,
   manyCompoundsProps,
   multiExtendChildConfig,
   multiExtendProps,
+  nullDefaultConfig,
   slotsConfig,
   slotsProps,
   surfacedConfig,
@@ -511,6 +515,28 @@ export const scenarios = [
       return () => callUniqueClassNameBatch(adapter, component, counter);
     },
   },
+  {
+    ...metadata("invocation/slot-overrides"),
+    createTask(adapter) {
+      const slots = adapter.createSlots(slotsConfig)(hotSlotsProps);
+
+      return () => {
+        consume(slots.base(baseOverride));
+        consume(slots.icon(iconOverride));
+      };
+    },
+  },
+  {
+    ...metadata("invocation/null-default"),
+    createTask(adapter) {
+      const component = adapter.prepare(nullDefaultConfig)();
+
+      return () => {
+        consume(adapter.invoke(component, explicitNullProps));
+        consume(adapter.invoke(component));
+      };
+    },
+  },
 ];
 
 const outputsFor = (adapter, options) => {
@@ -552,6 +578,12 @@ const slotOutputsFor = (adapter, options) => {
   });
 };
 
+const slotOverrideOutputsFor = (adapter) => {
+  const slots = adapter.createSlots(slotsConfig)(hotSlotsProps);
+
+  return [slots.base(baseOverride), slots.icon(iconOverride)];
+};
+
 const extendOutputFor = (adapter) => {
   const parent = adapter.create(buttonConfig, {twMerge: false});
   const child = adapter.create(
@@ -584,6 +616,7 @@ export const assertEquivalentOutputs = (adapters) => {
 
   assert(tv, "TV implementation is required.");
   assert(tv.capabilities.compoundRetarget, "Current TV must refresh compound slot targets.");
+  assert(tv.capabilities.explicitNull, "Current TV must distinguish explicit null from omission.");
   assert(released, "Released TV implementation is required.");
   assert(cva, "CVA implementation is required.");
   // The second sighting admits an override to the cache. Reuse the result
@@ -612,6 +645,11 @@ export const assertEquivalentOutputs = (adapters) => {
     );
   }
   assert.deepEqual(slotOutputsFor(tv), slotOutputsFor(released), "TV slots outputs differ.");
+  assert.deepEqual(
+    slotOverrideOutputsFor(tv),
+    slotOverrideOutputsFor(released),
+    "TV slot override outputs differ.",
+  );
   assert.deepEqual(
     slotOutputsFor(tv, {twMerge: false}),
     slotOutputsFor(released, {twMerge: false}),

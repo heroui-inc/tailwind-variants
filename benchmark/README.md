@@ -91,6 +91,12 @@ reciprocal rates. For example, 100 to 125 ops/s is +25% throughput and 10 to 8 m
 - Variant-matrix throughput is batches per second, with five calls in each batch.
 - "Invoke hot" (`invocation/hot-same-props`) and "Invoke slots hot" (`invocation/slots-hot`)
   call a pre-created component with one stable props object.
+- "Override slot variants" (`invocation/slot-overrides`) measures two slot calls per batch on
+  a held parent result. The base overrides all three axes. The icon changes size and disabled
+  while inheriting the parent's intent through an explicit `undefined`.
+- "Invoke null vs default" (`invocation/null-default`) alternates an explicit `null` and an
+  omitted prop in each two-call batch. Only builds that keep their outputs distinct after
+  warmup participate. Older builds can incorrectly reuse the default classes.
 - "Invoke hot + new className" (`invocation/hot-fresh-classname`) passes a new `className`
   string with the same text on every call, the React render shape.
 - "Invoke SSR (unique className)" (`invocation/unique-classname`) passes a never-repeating

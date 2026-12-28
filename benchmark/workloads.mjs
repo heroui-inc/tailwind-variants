@@ -99,6 +99,18 @@ export const hotButtonProps = {intent: "secondary", size: "lg", disabled: true};
 // One stable props object for the hot slots scenario.
 export const hotSlotsProps = {intent: "secondary", size: "lg", disabled: true};
 
+// Both calls must recompute the slot. The icon inherits the parent's intent.
+export const baseOverride = {intent: "primary", size: "md", disabled: false};
+export const iconOverride = {intent: undefined, size: "sm", disabled: false};
+
+export const nullDefaultConfig = {
+  base: "item",
+  variants: {active: {false: "off"}},
+  defaultVariants: {active: null},
+  compoundVariants: [{active: false, class: "muted"}],
+};
+export const explicitNullProps = {active: null};
+
 // className text for the fresh-instance scenario; a new string instance is built per call.
 export const hotClassNameText = "px-6 shadow-sm";
 
