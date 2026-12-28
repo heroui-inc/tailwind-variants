@@ -304,16 +304,27 @@ const compareSnapshot = (
  * One guard per resolver. Each call reports whether the compound metadata is
  * unchanged since the previous call, changed (snapshot refreshed), or unsafe
  * to cache against (nothing may be cached for this call).
+ *
+ * A nested render is observable and can supersede a snapshot. Outside a
+ * nested render, metadata reads must be stable: a getter that silently
+ * rewrites another rule during the scan cannot be detected reliably.
  */
 export const createCompoundsGuard = () => {
   let snapshot: Snapshot | null = null;
+  let revision = 0;
 
   return (compoundVariants: CompoundSources, compoundSlots: CompoundSources): CompoundsState => {
-    if (snapshot !== null) {
-      const state = compareSnapshot(snapshot, compoundVariants, compoundSlots);
+    // A getter can reenter even if the nested comparison reports no change.
+    // Never pair a partially observed rule set with the outer call's result.
+    const start = ++revision;
 
-      if (state === MATCH) return COMPOUNDS_UNCHANGED;
-      if (state === UNSAFE) {
+    if (snapshot !== null) {
+      const previous = snapshot;
+      const state = compareSnapshot(previous, compoundVariants, compoundSlots);
+
+      // Nested reads of the same complete snapshot are still valid hits.
+      if (state === MATCH && snapshot === previous) return COMPOUNDS_UNCHANGED;
+      if (state === UNSAFE || start !== revision) {
         snapshot = null;
 
         return COMPOUNDS_UNSAFE;
@@ -324,7 +335,8 @@ export const createCompoundsGuard = () => {
 
     if (
       !recordCompounds(next, compoundVariants, false) ||
-      !recordCompounds(next, compoundSlots, true)
+      !recordCompounds(next, compoundSlots, true) ||
+      start !== revision
     ) {
       snapshot = null;
 

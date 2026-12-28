@@ -16,6 +16,7 @@ import {
   COMPOUNDS_UNCHANGED,
   COMPOUNDS_UNSAFE,
   type CompoundsGuard,
+  type CompoundsState,
   createCompoundsGuard,
   createLazyOverrideMerge,
   createPropsCache,
@@ -36,10 +37,32 @@ import {setOwn} from "./set-own.js";
 
 const EMPTY_ARRAY: never[] = [];
 
-// Gathered class strings for one merge. Filled and handed to the merge
-// adapter in the same synchronous step, so a single module-level list serves
-// every recipe; the adapter reads it and never keeps it.
-const partsScratch: string[] = [];
+// Keep one idle list. Getters and merge callbacks can synchronously render
+// another recipe, so a borrowed list must stay private until the merge returns.
+let partsScratch: string[] | undefined = [];
+
+const takeParts = () => {
+  const list = partsScratch ?? [];
+
+  partsScratch = undefined;
+
+  return list;
+};
+
+// Keep the ordinary backing store but never pin a very large recipe's array.
+// If collection or merging throws, the private list is simply abandoned.
+const MAX_REUSABLE_PARTS = 256;
+
+const mergeParts = (merge: MergeAdapter, list: string[], count: number): string => {
+  const result = merge.parts(list, count);
+
+  if (count <= MAX_REUSABLE_PARTS) {
+    for (let i = 0; i < count; i++) list[i] = "";
+    partsScratch = list;
+  }
+
+  return result;
+};
 
 export const getCompleteProps = (
   defaultVariants: AnyRecord,
@@ -254,7 +277,12 @@ const pushCompoundClasses = (
     if (classes === "") continue;
     if (!matchesConditions(compound, defaultVariants, props, slotProps)) continue;
     // Normalized on first match only, so unused compounds cost nothing.
-    if (classes === null) classes = compound.classes = normalizeCompoundClasses(compound.source);
+    if (classes === null) {
+      const {revision} = compound;
+
+      classes = normalizeCompoundClasses(compound.source);
+      if (revision === compound.revision) compound.classes = classes;
+    }
     if (classes) list[count++] = classes;
   }
 
@@ -278,9 +306,10 @@ const pushCompoundVariantClassesBySlot = (
     if (!matchesConditions(compoundVariant, defaultVariants, props, slotProps)) continue;
     // Normalized on first match only, so unused compounds cost nothing.
     if (slotClasses === null) {
-      slotClasses = compoundVariant.slotClasses = normalizeCompoundSlotClasses(
-        compoundVariant.source,
-      );
+      const {revision} = compoundVariant;
+
+      slotClasses = normalizeCompoundSlotClasses(compoundVariant.source);
+      if (revision === compoundVariant.revision) compoundVariant.slotClasses = slotClasses;
     }
 
     const classes = slotClasses[slotKey];
@@ -401,72 +430,6 @@ const classifyProps = (
   return kind;
 };
 
-// What a static core was built from. The core is reused only while every
-// default and every default option value still has the same identity, so
-// in-place metadata edits are picked up on the next call.
-type StaticSnapshot = {
-  defaults: unknown[];
-  optionKeys: string[];
-  options: unknown[];
-  // Defaults of the compound condition keys outside the variant axes.
-  conditionDefaults: unknown[];
-};
-
-const createSnapshot = (): StaticSnapshot => ({
-  defaults: [],
-  optionKeys: [],
-  options: [],
-  conditionDefaults: [],
-});
-
-// `propKeys` lists the variant axes first, then the other condition keys.
-const snapshotStatic = (
-  variants: CompiledVariant[],
-  defaultVariants: AnyRecord,
-  snapshot: StaticSnapshot,
-  propKeys: string[],
-): void => {
-  for (let i = 0; i < variants.length; i++) {
-    const variant = variants[i];
-    const optionKey = defaultOptionKey(defaultVariants, variant.key);
-
-    snapshot.defaults[i] = defaultVariants[variant.key];
-    snapshot.optionKeys[i] = optionKey;
-    snapshot.options[i] = variant.isEmpty ? undefined : variant.values[optionKey];
-  }
-
-  const {conditionDefaults} = snapshot;
-
-  conditionDefaults.length = 0;
-  for (let i = variants.length; i < propKeys.length; i++) {
-    conditionDefaults.push(defaultVariants[propKeys[i]]);
-  }
-};
-
-const isStaticFresh = (
-  variants: CompiledVariant[],
-  defaultVariants: AnyRecord,
-  snapshot: StaticSnapshot,
-  propKeys: string[],
-): boolean => {
-  for (let i = 0; i < variants.length; i++) {
-    const variant = variants[i];
-
-    if (defaultVariants[variant.key] !== snapshot.defaults[i]) return false;
-    if (!variant.isEmpty && variant.values[snapshot.optionKeys[i]] !== snapshot.options[i]) {
-      return false;
-    }
-  }
-
-  const {conditionDefaults} = snapshot;
-
-  for (let i = 0; i < conditionDefaults.length; i++) {
-    if (defaultVariants[propKeys[variants.length + i]] !== conditionDefaults[i]) return false;
-  }
-
-  return true;
-};
-
 const createPlainResolver = (resolved: ResolvedOptions, merge: MergeAdapter): RuntimeComponent => {
   const {base, deferredError} = resolved;
   let core: string | typeof CACHE_MISS = CACHE_MISS;
@@ -478,152 +441,10 @@ const createPlainResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
     if (core === CACHE_MISS) {
       const baseClasses = normalizeClassValue(base);
 
-      partsScratch[0] = baseClasses;
-      core = merge.parts(partsScratch, baseClasses ? 1 : 0);
-    }
+      const list = takeParts();
 
-    return mergeOverride(core, props);
-  }) as RuntimeComponent;
-};
-
-const createVariantResolver = (
-  resolved: ResolvedOptions,
-  merge: MergeAdapter,
-): RuntimeComponent => {
-  const {base, defaultVariants, deferredError, variantKeys, variants} = resolved;
-  let compiledCompoundVariants = resolved.compiledCompoundVariants;
-  let compiledVariants = resolved.compiledVariants;
-  let compiledCompoundSlots: CompiledCompound[] = EMPTY_ARRAY;
-  let baseClasses = "";
-  let hasCompounds = false;
-  let conditionKeys: ConditionKeys | null = null;
-  let propKeys: string[] | null = null;
-  let cache: ReturnType<typeof createPropsCache<string>> | null = null;
-  // Created on the first warm call; cold-only components never allocate it.
-  let compoundsGuard: CompoundsGuard | null = null;
-  const mergeOverride = createLazyOverrideMerge(merge);
-  // First invoke skips cache.
-  let coldInvokesRemaining = 1;
-  // Pre-merged result for default props, returned by reference.
-  let staticCore: string | null = null;
-  let staticSnapshot: StaticSnapshot | null = null;
-
-  const ensureCompiled = () => {
-    if (compiledVariants === null || compiledCompoundVariants === null) {
-      compileResolvedOptions(resolved);
-      compiledVariants = resolved.compiledVariants!;
-      compiledCompoundVariants = resolved.compiledCompoundVariants!;
-      compiledCompoundSlots = resolved.compiledCompoundSlots ?? EMPTY_ARRAY;
-      baseClasses = normalizeClassValue(base);
-      hasCompounds = compiledCompoundVariants.length > 0 || compiledCompoundSlots.length > 0;
-    }
-  };
-
-  const getConditionKeys = (): ConditionKeys =>
-    (conditionKeys ??= collectConditionKeys(compiledCompoundVariants!, compiledCompoundSlots));
-
-  const getPropKeys = (): string[] =>
-    (propKeys ??= collectPropKeys(variantKeys, getConditionKeys()));
-
-  const computeCore = (props?: AnyRecord) => {
-    const list = partsScratch;
-    let count = 0;
-
-    if (baseClasses) list[count++] = baseClasses;
-    count = pushVariantClasses(list, count, compiledVariants!, defaultVariants, props);
-    if (compiledCompoundVariants!.length > 0) {
-      count = pushCompoundClasses(list, count, compiledCompoundVariants!, defaultVariants, props);
-    }
-
-    return merge.parts(list, count);
-  };
-
-  // Checked each call so in-place compound metadata mutations are detected.
-  // Returns false when the metadata cannot be compared losslessly; nothing may
-  // be cached then, and normalized compound classes are rebuilt from the source.
-  const syncCompounds = (): boolean => {
-    const state = (compoundsGuard ??= createCompoundsGuard())(
-      compiledCompoundVariants!,
-      compiledCompoundSlots,
-    );
-
-    if (state === COMPOUNDS_UNCHANGED) return true;
-
-    invalidateCompoundClasses(compiledCompoundVariants!, compiledCompoundSlots);
-
-    if (state === COMPOUNDS_UNSAFE) return false;
-
-    // Rule identities and condition keys are fixed at compilation.
-    cache = null;
-    staticCore = null;
-
-    return true;
-  };
-
-  const getStaticCore = (): string => {
-    if (
-      staticCore === null ||
-      !isStaticFresh(compiledVariants!, defaultVariants, staticSnapshot!, getPropKeys())
-    ) {
-      staticCore = computeCore(undefined);
-      snapshotStatic(
-        compiledVariants!,
-        defaultVariants,
-        (staticSnapshot ??= createSnapshot()),
-        getPropKeys(),
-      );
-    }
-
-    return staticCore;
-  };
-
-  return ((props?: AnyRecord): RuntimeResult => {
-    if (deferredError) throw deferredError;
-
-    ensureCompiled();
-
-    const kind =
-      props == null ? STATIC : classifyProps(props, variants, defaultVariants, getConditionKeys);
-
-    if (kind !== DYNAMIC) {
-      let core: string;
-
-      if (!hasCompounds) {
-        coldInvokesRemaining = 0;
-        core = getStaticCore();
-      } else if (coldInvokesRemaining > 0) {
-        // Cold call: compounds are not signed yet, so nothing is kept.
-        coldInvokesRemaining = 0;
-        core = computeCore(props);
-      } else if (!syncCompounds()) {
-        core = computeCore(props);
-      } else {
-        core = getStaticCore();
-      }
-
-      return kind === STATIC_WITH_OVERRIDE ? mergeOverride(core, props) : core;
-    }
-
-    let core: string;
-
-    if (coldInvokesRemaining > 0) {
-      coldInvokesRemaining--;
-      core = computeCore(props);
-    } else if (hasCompounds && !syncCompounds()) {
-      core = computeCore(props);
-    } else {
-      cache ??= createPropsCache<string>(getPropKeys());
-
-      const cached = cache.get(defaultVariants, props);
-
-      if (cached === UNCACHEABLE) {
-        core = computeCore(props);
-      } else if (cached !== CACHE_MISS) {
-        core = cached;
-      } else {
-        core = computeCore(props);
-        cache.set(defaultVariants, props, core);
-      }
+      list[0] = baseClasses;
+      core = mergeParts(merge, list, baseClasses ? 1 : 0);
     }
 
     return mergeOverride(core, props);
@@ -631,7 +452,7 @@ const createVariantResolver = (
 };
 
 type SlotsResult = Record<string, (slotProps?: AnyRecord) => string>;
-type SlotComputer = (propsRef?: AnyRecord, slotProps?: AnyRecord) => string;
+type ClassComputer = (propsRef?: AnyRecord, slotProps?: AnyRecord) => string;
 
 export const hasVariantOverride = (slotProps: AnyRecord): boolean => {
   for (const key in slotProps) {
@@ -641,79 +462,88 @@ export const hasVariantOverride = (slotProps: AnyRecord): boolean => {
   return false;
 };
 
-const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): RuntimeComponent => {
-  const {defaultVariants, deferredError, slots, variantKeys, variants: variantMap} = resolved;
+// Flat and slotted recipes share one invalidation boundary. A nested render
+// may replace the current caches while its caller is still producing a result.
+const createRecipeResolver = (resolved: ResolvedOptions, merge: MergeAdapter): RuntimeComponent => {
+  const {base, defaultVariants, slots, variantKeys, variants: variantMap} = resolved;
 
-  let variants: CompiledVariant[] | null = null;
-  let compoundVariants: CompiledCompound[] | null = null;
-  let compoundSlots: CompiledCompound[] | null = null;
-  let keys: string[] | null = null;
-  let slotComputers: SlotComputer[] | null = null;
-  let hasCompounds = false;
+  const variants = resolved.compiledVariants!;
+  const compoundVariants = resolved.compiledCompoundVariants!;
+  const compoundSlots = resolved.compiledCompoundSlots!;
+  const slotted = resolved.mode === "slots";
+  const keys = slotted ? resolved.slotKeys! : EMPTY_ARRAY;
+  const hasCompounds = compoundVariants.length > 0 || compoundSlots.length > 0;
+  const mergeOverride = createLazyOverrideMerge(merge);
   let conditionKeys: ConditionKeys | null = null;
   let propKeys: string[] | null = null;
-  let mergeOverride: ReturnType<typeof createLazyOverrideMerge> | null = null;
-  let parentCache: ReturnType<typeof createPropsCache<SlotsResult>> | null = null;
-  // Created on the first warm call; cold-only components never allocate it.
   let compoundsGuard: CompoundsGuard | null = null;
-  // First parent invoke skips fingerprint/cache setup (lifecycle create+call once).
-  let coldParentInvokesRemaining = 1;
-  // Slot functions over each slot's pre-merged default core, returned by reference.
-  let staticResult: SlotsResult | null = null;
-  let staticSnapshot: StaticSnapshot | null = null;
-  let staticSlotSources: unknown[] | null = null;
+  let cold = true;
+  let revision = 0;
+  let cache: ReturnType<typeof createPropsCache<RuntimeResult>> | null = null;
+  let staticResult: RuntimeResult | null = null;
+  let staticSnapshot: unknown[] = EMPTY_ARRAY;
+  let normalizing = 0;
+  let baseClasses: string | undefined;
 
-  const ensureCompiled = () => {
-    if (keys !== null) return;
+  const getConditionKeys = (): ConditionKeys =>
+    (conditionKeys ??= collectConditionKeys(compoundVariants, compoundSlots));
 
-    compileResolvedOptions(resolved);
+  const getPropKeys = (): string[] =>
+    (propKeys ??= collectPropKeys(variantKeys, getConditionKeys()));
 
-    variants = resolved.compiledVariants!;
-    compoundVariants = resolved.compiledCompoundVariants!;
-    compoundSlots = resolved.compiledCompoundSlots!;
-    keys = resolved.slotKeys!;
-    hasCompounds = compoundVariants.length > 0 || compoundSlots.length > 0;
-    mergeOverride = createLazyOverrideMerge(merge);
+  const createComputer = (slotKey?: string): ClassComputer => {
+    let source: unknown;
+    let slotClasses = "";
+    let reading = false;
 
-    // One computer per slot for the lifetime of this tv() instance.
-    const computers: SlotComputer[] = new Array(keys.length);
+    return (props, slotProps) => {
+      if (slotKey !== undefined && !reading) {
+        const next = slots[slotKey];
 
-    for (let i = 0; i < keys.length; i++) {
-      const slotKey = keys[i];
-      // The slot's own classes are read live (in-place slot edits stay
-      // visible), but keep their normalized identity while unchanged.
-      let slotSource: unknown = undefined;
-      let slotClasses = "";
-
-      computers[i] = (propsRef, slotProps) => {
-        const list = partsScratch;
-        let count = 0;
-        const source = slots[slotKey];
-
-        if (source !== slotSource) {
-          slotSource = source;
-          slotClasses = normalizeClassValue(source);
+        // A getter can call this same slot. Let that call use the last
+        // completed value, but never memoize a partially built result.
+        if (next !== source) {
+          reading = true;
+          normalizing++;
+          try {
+            slotClasses = normalizeClassValue(next);
+            source = next;
+          } finally {
+            normalizing--;
+            reading = false;
+          }
         }
-        if (slotClasses) list[count++] = slotClasses;
+      }
 
+      const classes = slotKey === undefined ? baseClasses : slotClasses;
+      const list = takeParts();
+
+      let count = 0;
+
+      if (classes) list[count++] = classes;
+      if (slotKey === undefined) {
+        count = pushVariantClasses(list, count, variants, defaultVariants, props);
+        if (compoundVariants.length) {
+          count = pushCompoundClasses(list, count, compoundVariants, defaultVariants, props);
+        }
+      } else {
         count = pushVariantClassesBySlot(
           list,
           count,
           slotKey,
-          variants!,
+          variants,
           defaultVariants,
-          propsRef,
+          props,
           slotProps,
         );
-
         if (hasCompounds) {
           count = pushCompoundVariantClassesBySlot(
             list,
             count,
             slotKey,
-            compoundVariants!,
+            compoundVariants,
             defaultVariants,
-            propsRef,
+            props,
             slotProps,
           );
           count = pushCompoundClasses(
@@ -721,155 +551,186 @@ const createSlotsResolver = (resolved: ResolvedOptions, merge: MergeAdapter): Ru
             count,
             resolved.compiledCompoundSlotsBySlot![slotKey] ?? EMPTY_ARRAY,
             defaultVariants,
-            propsRef,
+            props,
             slotProps,
           );
         }
+      }
 
-        return merge.parts(list, count);
-      };
-    }
-
-    slotComputers = computers;
+      return mergeParts(merge, list, count);
+    };
   };
 
-  const createSlotsResult = (props?: AnyRecord): SlotsResult => {
-    const slotKeys = keys!;
-    const computers = slotComputers!;
-    const overrideMerge = mergeOverride!;
-    const result: SlotsResult = {};
-    // Parent prop values for this result instance (a copy, not the caller's object).
-    const values = snapshotProps(props, getPropKeys());
+  const createSlotsComputer = () => {
+    const computers = keys.map((key) => createComputer(key));
 
-    resolved.debugSlotProps?.set(result, values);
-    for (let i = 0; i < slotKeys.length; i++) {
-      const compute = computers[i];
-      const core = compute(values, undefined);
+    return (props?: AnyRecord): SlotsResult => {
+      const result: SlotsResult = {};
+      // Held slot functions keep the parent's values, not the caller's object.
+      const values = snapshotProps(props, getPropKeys());
 
-      setOwn(result, slotKeys[i], (slotProps?: AnyRecord) => {
-        if (slotProps == null) return core;
+      resolved.debugSlotProps?.set(result, values);
+      for (let i = 0; i < keys.length; i++) {
+        const compute = computers[i];
+        const core = compute(values);
 
-        if (!hasVariantOverride(slotProps)) return overrideMerge(core, slotProps);
+        setOwn(result, keys[i], (slotProps?: AnyRecord) => {
+          if (slotProps == null) return core;
 
-        return overrideMerge(compute(values, slotProps), slotProps);
-      });
+          return mergeOverride(
+            hasVariantOverride(slotProps) ? compute(values, slotProps) : core,
+            slotProps,
+          );
+        });
+      }
+
+      return result;
+    };
+  };
+
+  const compute = slotted ? createSlotsComputer() : createComputer();
+
+  const invalidateCompounds = (state: CompoundsState): boolean => {
+    revision++;
+    cache = null;
+    staticResult = null;
+    invalidateCompoundClasses(compoundVariants, compoundSlots);
+    if (slotted && compoundSlots.length) {
+      // The guard has accepted new targets but the old index is still live.
+      // A nested call must build its own consistent pair before caching.
+      const start = revision;
+      const guard = compoundsGuard;
+
+      compoundsGuard = null;
+      try {
+        const index = indexCompoundSlotsBySlot(compoundSlots, resolved.compiledCompoundSlotsBySlot);
+
+        if (start === revision) {
+          resolved.compiledCompoundSlotsBySlot = index;
+          compoundsGuard = guard;
+        }
+      } finally {
+        // An interrupted or superseded build may have written partial targets.
+        if (compoundsGuard !== guard) {
+          for (const rule of compoundSlots) delete rule.targets;
+        }
+      }
+    }
+
+    return state !== COMPOUNDS_UNSAFE;
+  };
+
+  const syncCompounds = (): boolean => {
+    const state = (compoundsGuard ??= createCompoundsGuard())(compoundVariants, compoundSlots);
+
+    return state === COMPOUNDS_UNCHANGED || invalidateCompounds(state);
+  };
+
+  // One snapshot per static miss. Each axis contributes its default, option
+  // key and raw option. Extra condition defaults and slot sources follow.
+  // Keep the snapshot local across getters that may reenter this recipe.
+  const isStaticFresh = (snapshot: unknown[], propNames: string[]): boolean => {
+    let cursor = 0;
+
+    for (let i = 0; i < variants.length; i++) {
+      const variant = variants[i];
+
+      if (defaultVariants[variant.key] !== snapshot[cursor++]) return false;
+      const key = snapshot[cursor++] as string;
+      const value = snapshot[cursor++];
+
+      if (!variant.isEmpty && variant.values[key] !== value) return false;
+    }
+    for (let i = variants.length; i < propNames.length; i++) {
+      if (defaultVariants[propNames[i]] !== snapshot[cursor++]) return false;
+    }
+    for (let i = 0; i < keys.length; i++) {
+      if (slots[keys[i]] !== snapshot[cursor++]) return false;
+    }
+
+    return true;
+  };
+
+  const getStaticResult = (): RuntimeResult => {
+    const start = revision;
+    const previous = staticResult;
+
+    if (previous !== null && isStaticFresh(staticSnapshot, propKeys!)) return previous;
+
+    const result = compute();
+    const snapshot: unknown[] = [];
+    const propNames = getPropKeys();
+
+    for (let i = 0; i < variants.length; i++) {
+      const variant = variants[i];
+      const key = defaultOptionKey(defaultVariants, variant.key);
+
+      snapshot.push(
+        defaultVariants[variant.key],
+        key,
+        variant.isEmpty ? undefined : variant.values[key],
+      );
+    }
+    for (let i = variants.length; i < propNames.length; i++)
+      snapshot.push(defaultVariants[propNames[i]]);
+    for (let i = 0; i < keys.length; i++) snapshot.push(slots[keys[i]]);
+
+    if (start === revision) {
+      staticSnapshot = snapshot;
+      staticResult = result;
     }
 
     return result;
   };
 
-  const syncCompounds = (): boolean => {
-    const state = (compoundsGuard ??= createCompoundsGuard())(compoundVariants!, compoundSlots!);
+  const getDynamicResult = (props?: AnyRecord): RuntimeResult => {
+    // A nested invalidation detaches this particular cache, including during
+    // reads of prop getters in get/set. Never write into a newer generation.
+    const active = (cache ??= createPropsCache<RuntimeResult>(getPropKeys()));
+    const cached = active.get(defaultVariants, props);
 
-    if (state === COMPOUNDS_UNCHANGED) return true;
+    if (cached === UNCACHEABLE) return compute(props);
+    if (cached !== CACHE_MISS) return cached;
 
-    invalidateCompoundClasses(compoundVariants!, compoundSlots!);
-    // The first snapshot follows a cold call. Targets can already have moved,
-    // and unsafe metadata can keep changing while caching is disabled.
-    if (compoundSlots!.length) {
-      resolved.compiledCompoundSlotsBySlot = indexCompoundSlotsBySlot(
-        compoundSlots!,
-        resolved.compiledCompoundSlotsBySlot,
-      );
-    }
+    const result = compute(props);
 
-    if (state === COMPOUNDS_UNSAFE) return false;
+    if (cache === active) active.set(defaultVariants, props, result);
 
-    // Rule identities and condition keys are fixed at compilation.
-    parentCache = null;
-    staticResult = null;
-
-    return true;
-  };
-
-  const getConditionKeys = (): ConditionKeys =>
-    (conditionKeys ??= collectConditionKeys(compoundVariants!, compoundSlots!));
-
-  const getPropKeys = (): string[] =>
-    (propKeys ??= collectPropKeys(variantKeys, getConditionKeys()));
-
-  const isStaticResultFresh = (): boolean => {
-    if (!isStaticFresh(variants!, defaultVariants, staticSnapshot!, getPropKeys())) return false;
-
-    const slotKeys = keys!;
-    const sources = staticSlotSources!;
-
-    for (let i = 0; i < slotKeys.length; i++) {
-      if (slots[slotKeys[i]] !== sources[i]) return false;
-    }
-
-    return true;
-  };
-
-  const getStaticResult = (): SlotsResult => {
-    if (staticResult === null || !isStaticResultFresh()) {
-      staticResult = createSlotsResult(undefined);
-      snapshotStatic(
-        variants!,
-        defaultVariants,
-        (staticSnapshot ??= createSnapshot()),
-        getPropKeys(),
-      );
-
-      const slotKeys = keys!;
-      const sources = (staticSlotSources ??= []);
-
-      for (let i = 0; i < slotKeys.length; i++) sources[i] = slots[slotKeys[i]];
-    }
-
-    return staticResult;
+    return result;
   };
 
   return ((props?: AnyRecord): RuntimeResult => {
-    if (deferredError) throw deferredError;
+    if (!slotted && baseClasses === undefined && !normalizing) {
+      normalizing++;
+      try {
+        baseClasses = normalizeClassValue(base);
+      } finally {
+        normalizing--;
+      }
+    }
 
-    ensureCompiled();
-
-    // A parent `class` / `className` never reaches a slot, so static props
-    // with an override are still static here.
     const kind =
       props == null ? STATIC : classifyProps(props, variantMap, defaultVariants, getConditionKeys);
+    let uncached: boolean;
 
-    if (kind !== DYNAMIC) {
-      if (!hasCompounds) {
-        coldParentInvokesRemaining = 0;
-
-        return getStaticResult();
-      }
-      if (coldParentInvokesRemaining > 0) {
-        coldParentInvokesRemaining = 0;
-
-        return createSlotsResult(props);
-      }
-      if (!syncCompounds()) return createSlotsResult(props);
-
-      return getStaticResult();
+    if (cold) {
+      // No compound result is reusable before the first metadata snapshot.
+      cold = false;
+      uncached = kind === DYNAMIC || hasCompounds;
+    } else {
+      uncached = hasCompounds && !syncCompounds();
     }
 
-    // Cold path: avoid fingerprint/compound guard/Map overhead on first invoke.
-    if (coldParentInvokesRemaining > 0) {
-      coldParentInvokesRemaining--;
+    // Nested reads need live compounds, but must not cache a partial base or slot.
+    const result =
+      uncached || normalizing
+        ? compute(props)
+        : kind === DYNAMIC
+          ? getDynamicResult(props)
+          : getStaticResult();
 
-      return createSlotsResult(props);
-    }
-
-    if (hasCompounds && !syncCompounds()) return createSlotsResult(props);
-
-    parentCache ??= createPropsCache<SlotsResult>(getPropKeys());
-
-    const cached = parentCache.get(defaultVariants, props);
-
-    if (cached === UNCACHEABLE) {
-      return createSlotsResult(props);
-    }
-
-    if (cached !== CACHE_MISS) return cached;
-
-    const next = createSlotsResult(props);
-
-    parentCache.set(defaultVariants, props, next);
-
-    return next;
+    // Parent overrides never reach a slot.
+    return slotted || kind === STATIC ? result : mergeOverride(result as string, props);
   }) as RuntimeComponent;
 };
 
@@ -883,10 +744,13 @@ export const createClassResolver = (
 
   // Defer slots/variants resolver setup until first call so tv() construction stays cheap.
   return ((props?: AnyRecord): RuntimeResult => {
-    resolver ??=
-      resolved.mode === "slots"
-        ? createSlotsResolver(resolved, merge)
-        : createVariantResolver(resolved, merge);
+    if (!resolver) {
+      if (resolved.deferredError) throw resolved.deferredError;
+
+      compileResolvedOptions(resolved);
+      // A getter may have installed the resolver while compiling.
+      resolver ??= createRecipeResolver(resolved, merge);
+    }
 
     return resolver(props);
   }) as RuntimeComponent;

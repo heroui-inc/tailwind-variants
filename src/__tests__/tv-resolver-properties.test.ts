@@ -1,0 +1,370 @@
+import type {AnyRecord, MergeAdapter, RuntimeTV} from "../internal/types.js";
+
+import {describe, expect, test} from "vitest";
+
+import {tv as configTV} from "../config-entry";
+import {tv} from "../index";
+import {createClassResolver} from "../internal/class-resolver.js";
+import {resolveOptions} from "../internal/resolve-options.js";
+import {tv as liteTV} from "../lite";
+
+const entries: [string, RuntimeTV][] = [
+  ["default", tv as RuntimeTV],
+  ["lite", liteTV as RuntimeTV],
+  ["config", configTV as RuntimeTV],
+];
+
+const wideRecipe = (width: number) => ({
+  base: "root",
+  variants: Object.fromEntries(
+    Array.from({length: width}, (_, i) => ["axis" + i, {false: "option-" + i}]),
+  ),
+});
+
+const inspect = (options: AnyRecord, parts: MergeAdapter["parts"]) =>
+  createClassResolver(resolveOptions(options), {parts, override: (core) => core});
+
+describe("scratch list ownership", () => {
+  test("a failed merge never returns its partial list to the pool", () => {
+    const failed = new WeakSet<readonly string[]>();
+    const error = new Error("merge");
+    const fail = (list: readonly string[]) => {
+      failed.add(list);
+      throw error;
+    };
+
+    for (const options of [{base: "plain"}, wideRecipe(5), {slots: {base: "slot"}}]) {
+      expect(inspect(options, fail)).toThrow(error);
+      expect(
+        inspect({base: "ok"}, (list) => {
+          expect(failed.has(list)).toBe(false);
+
+          return list[0];
+        })(),
+      ).toBe("ok");
+    }
+  });
+
+  test("clears the used prefix and reuses up to 256 entries, including the base", () => {
+    const previous = new WeakSet<readonly string[]>();
+    const oversized = new WeakSet<readonly string[]>();
+
+    inspect(wideRecipe(255), (list, count) => {
+      previous.add(list);
+      expect(count).toBe(256);
+
+      return "";
+    })();
+    inspect({base: "short"}, (list, count) => {
+      expect(previous.has(list)).toBe(true);
+      expect(count).toBe(1);
+      expect(list).toHaveLength(256);
+      expect(list.slice(count).every((value) => value === "")).toBe(true);
+
+      return list[0];
+    })();
+    inspect(wideRecipe(256), (list, count) => {
+      expect(count).toBe(257);
+      oversized.add(list);
+
+      return "";
+    })();
+    inspect({}, (list, count) => {
+      expect(oversized.has(list)).toBe(false);
+      expect(count).toBe(0);
+
+      return "";
+    })();
+  });
+});
+
+describe.each(entries)("%s resolver properties", (_, make) => {
+  test("long, short, and empty merges only use the current prefix", () => {
+    for (const width of [0, 1, 3, 17, 64, 255, 256, 1024]) {
+      const expected = Array.from({length: width}, (_, i) => "option-" + i);
+      const recipe = make(wideRecipe(width));
+
+      expect(recipe()).toBe(["root", ...expected].join(" "));
+      expect(make({base: "short"})()).toBe("short");
+      expect(make({})()).toBe("");
+      const slots = make({slots: {base: "base", icon: "icon", empty: ""}})();
+
+      if (typeof slots === "string") throw new Error("Expected slot functions");
+      expect([slots.base(), slots.icon(), slots.empty()]).toEqual(["base", "icon", ""]);
+    }
+  });
+
+  test("failed reads during collection preserve the exception and allow retry", () => {
+    const error = new Error("read");
+    let fail = true;
+    const recipe = make({
+      base: "root",
+      variants: {
+        active: {true: "enabled"},
+        tone: {
+          get primary() {
+            if (fail) {
+              fail = false;
+              throw error;
+            }
+
+            return "primary";
+          },
+        },
+      },
+    });
+    const run = () => recipe({active: true, tone: "primary"});
+
+    expect(run).toThrow(error);
+    expect(make({base: "short"})()).toBe("short");
+    expect(run()).toBe("root enabled primary");
+    expect(run()).toBe("root enabled primary");
+  });
+});
+
+describe.each(entries)("%s cache properties", (_, make) => {
+  // Compare all three-step input histories with an independent class model.
+  // In particular, null as a default can select "false", while an explicit
+  // null suppresses the axis. Both still satisfy a false compound condition.
+  test.each([false, true])("null, omitted and literal keys stay distinct (slots=%s)", (slotted) => {
+    const inputs = [null, undefined, "null", false, true] as const;
+    const histories = inputs.flatMap((a) => inputs.flatMap((b) => inputs.map((c) => [a, b, c])));
+
+    for (const history of histories) {
+      const rule = {tone: false, class: "muted"};
+      const recipe = make({
+        ...(slotted ? {slots: {base: "root"}} : {base: "root"}),
+        variants: {tone: {false: "off", true: "on", null: "literal"}},
+        defaultVariants: {tone: null},
+        compoundVariants: [rule],
+      });
+
+      for (const tone of history) {
+        const option = tone === null ? "" : tone === "null" ? "literal" : tone ? "on" : "off";
+        const compound = tone == null || tone === false ? rule.class : "";
+        const expected = ["root", option, compound].filter(Boolean).join(" ");
+        const props = tone === undefined ? undefined : {tone};
+        const result = recipe(props);
+
+        expect(typeof result === "string" ? result : result.base()).toBe(expected);
+        expect(recipe(props)).toBe(recipe(props));
+      }
+    }
+  });
+
+  test("edits and retargeting agree with the live rule for every short history", () => {
+    const actions = ["keep", "edit", "move", "both"] as const;
+    const histories = actions.flatMap((a) => actions.flatMap((b) => actions.map((c) => [a, b, c])));
+
+    for (const history of histories) {
+      const rule = {slots: ["base"], class: "first"};
+      const recipe = make({
+        slots: {base: "root", icon: "glyph"},
+        variants: {active: {false: "off"}},
+        defaultVariants: {active: null},
+        compoundSlots: [rule],
+      });
+      const check = (drop: boolean) => {
+        const result = drop ? recipe({active: null}) : recipe();
+
+        if (typeof result === "string") throw new Error("Expected slot functions");
+        const suffix = (key: string) => (rule.slots[0] === key ? " " + rule.class : "");
+
+        expect(result.base()).toBe((drop ? "root" : "root off") + suffix("base"));
+        expect(result.icon()).toBe("glyph" + suffix("icon"));
+
+        return result;
+      };
+
+      check(false);
+      for (const action of history) {
+        if (action === "move" || action === "both") {
+          rule.slots[0] = rule.slots[0] === "base" ? "icon" : "base";
+        }
+        if (action === "edit" || action === "both") {
+          rule.class = rule.class === "first" ? "second" : "first";
+        }
+        const dynamic = check(true);
+        const defaults = check(false);
+
+        expect(recipe({active: null})).toBe(dynamic);
+        expect(recipe()).toBe(defaults);
+      }
+    }
+  });
+
+  test("static snapshots track all axes, extra condition defaults and each slot", () => {
+    const defaults = {tone: "light", size: "sm", active: true};
+    const sizes = {sm: "small", lg: "large"};
+    const recipe = make({
+      slots: {base: "root", icon: "glyph"},
+      variants: {empty: {}, tone: {light: "day", dark: "night"}, size: sizes},
+      defaultVariants: defaults,
+      compoundVariants: [{active: true, class: "selected"}],
+    });
+
+    const check = (base: string, icon: string) => {
+      const result = recipe();
+
+      if (typeof result === "string") throw new Error("Expected slot functions");
+      expect([result.base(), result.icon()]).toEqual([base, icon]);
+      expect(recipe()).toBe(result);
+    };
+
+    recipe();
+    check("root day small selected", "glyph");
+    defaults.tone = "dark";
+    check("root night small selected", "glyph");
+    sizes.sm = "compact";
+    check("root night compact selected", "glyph");
+    defaults.active = false;
+    check("root night compact", "glyph");
+    recipe.slots.icon = "symbol";
+    check("root night compact", "symbol");
+    defaults.size = "lg";
+    check("root night large", "symbol");
+  });
+
+  test("an interrupted static snapshot cannot pair the old result with new defaults", () => {
+    let armed = false;
+    const rule = {active: true, class: "old"};
+    const recipe = make(
+      {
+        base: "root",
+        variants: {size: {sm: "small", lg: "large"}},
+        defaultVariants: {
+          size: "sm",
+          get active(): boolean {
+            if (armed) {
+              armed = false;
+              rule.class = "new";
+              recipe.defaultVariants.size = "lg";
+              expect(recipe()).toBe("root large new");
+            }
+
+            return true;
+          },
+        },
+        compoundVariants: [rule],
+      },
+      {
+        twMerge(classes) {
+          if (classes === "root small old") armed = true;
+
+          return classes;
+        },
+      },
+    );
+
+    recipe({size: "lg"});
+    expect(recipe()).toBe("root small old");
+    expect(recipe()).toBe("root large new");
+    expect(recipe()).toBe("root large new");
+  });
+
+  test("an unchanged nested comparison preserves the cached slot result", () => {
+    let armed = false;
+    const recipe = make({
+      slots: {base: "root"},
+      compoundVariants: [
+        {
+          get class(): string {
+            if (armed) {
+              armed = false;
+              recipe();
+            }
+
+            return "stable";
+          },
+        },
+      ],
+    });
+
+    recipe();
+    const cached = recipe();
+
+    armed = true;
+    expect(recipe()).toBe(cached);
+    expect(armed).toBe(false);
+  });
+
+  test.each([
+    [false, "initial"],
+    [true, "initial"],
+    [false, "nested"],
+    [true, "nested"],
+  ] as const)(
+    "guard recording cannot pin the wrong class (slots=%s, nested class=%s)",
+    (slotted, nested) => {
+      let armed = false;
+      const first = {tone: "x", class: "initial"};
+      const second = {
+        tone: "x",
+        get class(): string {
+          if (armed) {
+            armed = false;
+            first.class = nested;
+            expect(render()).toBe("root tone " + nested + " suffix");
+          }
+
+          return "suffix";
+        },
+      };
+      const recipe = make({
+        ...(slotted ? {slots: {base: "root"}} : {base: "root"}),
+        variants: {tone: {x: "tone"}},
+        compoundVariants: [first, second],
+      });
+      const render = (): string => {
+        const result = recipe({tone: "x"});
+
+        return typeof result === "string" ? result : result.base();
+      };
+
+      render();
+      render();
+      first.class = "outer";
+      armed = true;
+      expect(render()).toBe("root tone " + nested + " suffix");
+      first.class = "outer";
+      expect(render()).toBe("root tone outer suffix");
+      expect(render()).toBe("root tone outer suffix");
+    },
+  );
+
+  test("a slot retarget during guard recording cannot revive the old index", () => {
+    const first = {slots: ["base"], class: "moved"};
+    let armed = false;
+    const second = {
+      slots: ["icon"],
+      get class(): string {
+        if (armed) {
+          armed = false;
+          first.slots[0] = "label";
+          expect(render()).toEqual(["root", "glyph fixed", "text moved"]);
+        }
+
+        return "fixed";
+      },
+    };
+    const recipe = make({
+      slots: {base: "root", icon: "glyph", label: "text"},
+      compoundSlots: [first, second],
+    });
+    const render = (): string[] => {
+      const result = recipe();
+
+      if (typeof result === "string") throw new Error("Expected slots");
+
+      return [result.base(), result.icon(), result.label()];
+    };
+
+    render();
+    render();
+    first.slots[0] = "icon";
+    armed = true;
+    expect(render()).toEqual(["root", "glyph fixed", "text moved"]);
+    first.slots[0] = "icon";
+    expect(render()).toEqual(["root", "glyph moved fixed", "text"]);
+  });
+});

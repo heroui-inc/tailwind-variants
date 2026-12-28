@@ -220,11 +220,13 @@ export const invalidateCompoundClasses = (
   compoundSlots: CompiledCompound[],
 ): void => {
   for (let i = 0; i < compoundVariants.length; i++) {
+    compoundVariants[i].revision++;
     compoundVariants[i].classes = null;
     compoundVariants[i].slotClasses = null;
   }
 
   for (let i = 0; i < compoundSlots.length; i++) {
+    compoundSlots[i].revision++;
     compoundSlots[i].classes = null;
   }
 };
@@ -244,7 +246,7 @@ const compileCompounds = (rules: unknown, slotMode: boolean): CompiledCompound[]
         conditionKeys.push(key);
       }
     }
-    result.push({conditionKeys, source, classes: null, slotClasses: null});
+    result.push({conditionKeys, source, revision: 0, classes: null, slotClasses: null});
   }
 
   return result;
@@ -266,11 +268,17 @@ export const indexCompoundSlotsBySlot = (
   }
   const index: Record<string, CompiledCompound[]> = Object.create(null);
 
+  if (!compiledCompoundSlots.length) return index;
+
+  // Read all getters before publishing any targets. Otherwise a nested
+  // call can mistake partially updated targets for the previous index.
+  const targets = compiledCompoundSlots.map((rule) => slotTargets(rule.source.slots).slice());
+
   for (let i = 0; i < compiledCompoundSlots.length; i++) {
     const compoundSlot = compiledCompoundSlots[i];
-    const slots = slotTargets(compoundSlot.source.slots);
+    const slots = targets[i];
 
-    compoundSlot.targets = slots.slice();
+    compoundSlot.targets = slots;
     for (let j = 0; j < slots.length; j++) {
       const slotKey = slots[j];
 
@@ -387,11 +395,21 @@ export const resolveOptions = (options: AnyRecord, configProp?: TVConfig): Resol
 export const compileResolvedOptions = (resolved: ResolvedOptions): ResolvedOptions => {
   if (resolved.compiledVariants !== null) return resolved;
 
-  resolved.compiledVariants = compileVariants(resolved.variants, resolved.variantKeys);
-  resolved.compiledCompoundVariants = compileCompounds(resolved.compoundVariants, false);
-  resolved.compiledCompoundSlots = compileCompounds(resolved.compoundSlots, true);
-  resolved.compiledCompoundSlotsBySlot = indexCompoundSlotsBySlot(resolved.compiledCompoundSlots);
-  resolved.slotKeys = Object.keys(resolved.slots);
+  // Compile privately. A getter can throw or finish compiling the same
+  // recipe first. The slot index must always reference the published rules.
+  const variants = compileVariants(resolved.variants, resolved.variantKeys);
+  const compounds = compileCompounds(resolved.compoundVariants, false);
+  const slots = compileCompounds(resolved.compoundSlots, true);
+  const index = indexCompoundSlotsBySlot(slots);
+  const keys = Object.keys(resolved.slots);
+
+  if (resolved.compiledVariants === null) {
+    resolved.compiledVariants = variants;
+    resolved.compiledCompoundVariants = compounds;
+    resolved.compiledCompoundSlots = slots;
+    resolved.compiledCompoundSlotsBySlot = index;
+    resolved.slotKeys = keys;
+  }
 
   return resolved;
 };

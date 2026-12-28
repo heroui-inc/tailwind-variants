@@ -38,6 +38,8 @@ export type CompiledVariant = {
 export type CompiledCompound = {
   conditionKeys: string[];
   source: AnyRecord;
+  // A class getter may invalidate this rule while it is being normalized.
+  revision: number;
   // Normalized classes are filled on first match. Only compound variants
   // on a slotted recipe need the per-slot map.
   classes: string | null;
