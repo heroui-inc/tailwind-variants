@@ -1909,4 +1909,74 @@ describe("tv.extend (slots)", () => {
       "color--red--isBig--wrapper--menuBase",
     ]);
   });
+
+  test("extends parent array variant with child slot object variant", () => {
+    const baseButton = tv({
+      base: "font-semibold",
+      variants: {
+        color: {
+          primary: ["bg-blue-500", "text-white"],
+        },
+      },
+    });
+
+    const iconButton = tv({
+      extend: baseButton,
+      base: "inline-flex items-center",
+      slots: {
+        icon: "w-4 h-4",
+      },
+      variants: {
+        color: {
+          primary: {
+            base: "hover:bg-blue-600",
+            icon: "text-red-500",
+          },
+        },
+      },
+    });
+
+    const {base, icon} = iconButton({color: "primary"});
+
+    expect(base()).toHaveClass([
+      "font-semibold",
+      "inline-flex",
+      "items-center",
+      "bg-blue-500",
+      "text-white",
+      "hover:bg-blue-600",
+    ]);
+    expect(icon()).toHaveClass(["w-4", "h-4", "text-red-500"]);
+  });
+
+  test("extends parent slot object variant with child array variant", () => {
+    const baseCard = tv({
+      slots: {
+        base: "rounded",
+        title: "font-bold",
+      },
+      variants: {
+        tone: {
+          info: {
+            base: "bg-blue-100",
+            title: "text-blue-900",
+          },
+        },
+      },
+    });
+
+    const fancyCard = tv({
+      extend: baseCard,
+      variants: {
+        tone: {
+          info: ["border", "border-blue-300"],
+        },
+      },
+    });
+
+    const {base, title} = fancyCard({tone: "info"});
+
+    expect(base()).toHaveClass(["rounded", "bg-blue-100", "border", "border-blue-300"]);
+    expect(title()).toHaveClass(["font-bold", "text-blue-900"]);
+  });
 });
