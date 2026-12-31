@@ -176,8 +176,9 @@ export const mergeObjects = <T extends object, U extends object>(
     } else if (typeof val1 === "string" && isPlainObject(val2)) {
       // Child is a string, parent is a slot object: fold the child into base.
       result[key] = mergeObjects({base: val1}, val2);
-    } else {
-      result[key] = val2 + " " + val1;
+    } else if (val2) {
+      // Joining a falsy side would emit "null", "undefined", "false" or "[object Object]".
+      result[key] = val1 ? cx(val2, val1) : val2;
     }
   }
 
