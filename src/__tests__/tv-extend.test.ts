@@ -1909,4 +1909,45 @@ describe("tv.extend (slots)", () => {
       "color--red--isBig--wrapper--menuBase",
     ]);
   });
+
+  test("drops a falsy value when parent and child define the same variant option", () => {
+    const p = tv({
+      variants: {
+        disabled: {true: "opacity-50", false: null},
+        size: {sm: "p-1", md: undefined, lg: false},
+      },
+    });
+    const button = tv({
+      extend: p,
+      variants: {
+        disabled: {true: "cursor-not-allowed", false: null},
+        size: {sm: null, md: "m-1", lg: "m-2"},
+      },
+    });
+
+    expect(button()).toBe("");
+    expect(button({disabled: false})).toBe("");
+    expect(button({size: "sm"})).toBe("p-1");
+    expect(button({size: "md"})).toBe("m-1");
+    expect(button({size: "lg"})).toBe("m-2");
+  });
+
+  test("keeps the slot classes when the other side of a variant option is falsy", () => {
+    const p = tv({
+      slots: {root: "r"},
+      variants: {
+        color: {red: {root: null}, blue: {root: "text-blue-500"}, green: null},
+      },
+    });
+    const card = tv({
+      extend: p,
+      variants: {
+        color: {red: {root: "text-red-500"}, blue: null, green: {root: "text-green-500"}},
+      },
+    });
+
+    expect(card({color: "red"}).root()).toBe("r text-red-500");
+    expect(card({color: "blue"}).root()).toBe("r text-blue-500");
+    expect(card({color: "green"}).root()).toBe("r text-green-500");
+  });
 });
